@@ -91,11 +91,14 @@ class Datos {
         return if (v.substring(8).toInt() <= 15) 1 else 2
     }
 
-    /** Día de pago de la quincena en ese mes (yyyy-MM): el 15, o el 30 (en febrero, el último día). */
-    private fun diaPago(q: Int, mes: String): String {
+    /** Día de pago de la quincena en ese mes (yyyy-MM): el 15, o el 30 (en febrero, el último día).
+     *  Si cae en fin de semana o festivo, se paga el día hábil anterior. */
+    fun diaPago(q: Int, mes: String): String {
         val a = mes.substring(0, 4).toInt()
         val feb = if (a % 4 == 0 && (a % 100 != 0 || a % 400 == 0)) "29" else "28"
-        return mes + "-" + (if (q == 1) "15" else if (mes.substring(5) == "02") feb else "30")
+        val d = Fmt.cal(mes + "-" + (if (q == 1) "15" else if (mes.substring(5) == "02") feb else "30"))
+        while (d.get(Calendar.DAY_OF_WEEK).let { it == Calendar.SATURDAY || it == Calendar.SUNDAY } || Festivos.es(d)) d.add(Calendar.DAY_OF_MONTH, -1)
+        return Fmt.iso(d)
     }
 
     private fun mesAntes(mes: String): String {
@@ -103,7 +106,7 @@ class Datos {
         return if (m == 1) "%04d-12".format(java.util.Locale.US, a - 1) else "%04d-%02d".format(java.util.Locale.US, a, m - 1)
     }
 
-    /** Al llegar el día 15 o 30 sin pago queda en rojo, aunque cambie el mes, hasta que se registre uno. Pagada queda
+    /** Al llegar el día de pago sin registrarlo queda en rojo, aunque cambie el mes, hasta que se registre uno. Pagada queda
      *  en verde hasta que termine el mes. Un pago hecho antes del día cubre la del mes anterior si quedó debiendo; si no,
      *  es un pago adelantado. Mismas reglas que Store.Pago en Windows (estados.txt lo comprueba). */
     fun pago(c: Concepto, q: Int, hoy: String): EstadoPago {
@@ -191,6 +194,32 @@ class Datos {
     }
 }
 
+/** Festivos de Colombia, calculados para cualquier año. Mismos que Store.Festivo en Windows (dias.txt lo comprueba). */
+object Festivos {
+    private val FIJOS = setOf(101, 501, 720, 807, 1208, 1225)                  // mes y día
+    private val LUNES = setOf(106, 319, 629, 709, 815, 1012, 1101, 1111)       // pasan al lunes siguiente (709: Ley 2578 de 2026)
+    private val PASCUA = setOf(-3, -2, 43, 64, 71)                             // días desde el domingo de Pascua
+
+    private fun md(c: Calendar) = (c.get(Calendar.MONTH) + 1) * 100 + c.get(Calendar.DAY_OF_MONTH)
+
+    fun es(d: Calendar): Boolean {
+        if (md(d) in FIJOS) return true
+        if (d.get(Calendar.DAY_OF_WEEK) == Calendar.MONDAY) {
+            val x = d.clone() as Calendar
+            repeat(7) { if (md(x) in LUNES) return true; x.add(Calendar.DAY_OF_MONTH, -1) }
+        }
+        return d.get(Calendar.DAY_OF_YEAR) - pascua(d.get(Calendar.YEAR)).get(Calendar.DAY_OF_YEAR) in PASCUA
+    }
+
+    private fun pascua(y: Int): Calendar {
+        val a = y % 19; val b = y / 100; val c = y % 100
+        val h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30
+        val l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
+        val n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114
+        return Fmt.cal("%04d-%02d-%02d".format(Locale.US, y, n / 31, n % 31 + 1))
+    }
+}
+
 object Fmt {
     fun miles(v: Long): String {
         val s = Math.abs(v).toString()
@@ -213,6 +242,9 @@ object Fmt {
     fun fecha(iso: String) = if (iso.length == 10) iso.substring(8) + "/" + iso.substring(5, 7) + "/" + iso.substring(0, 4) else "Sin fecha"
 
     fun mes(iso: String): String = SimpleDateFormat("MMMM 'de' yyyy", Locale("es", "CO")).format(cal(iso).time)
+
+    /** "viernes 29" */
+    fun diaSemana(iso: String): String = SimpleDateFormat("EEEE d", Locale("es", "CO")).format(cal(iso).time)
 
     fun diasPara(iso: String): Int = Math.round((cal(iso).timeInMillis - cal(hoy()).timeInMillis) / 86400000.0).toInt()
 

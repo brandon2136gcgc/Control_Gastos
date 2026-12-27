@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("5.0")]
+[assembly: AssemblyFileVersion("6.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
@@ -264,13 +264,36 @@ namespace ControlGastos
             return v.Day <= 15 ? 1 : 2;
         }
 
-        // Día de pago de la quincena en el mes de esa fecha: el 15, o el 30 (en febrero, el último día)
+        // Día de pago de la quincena en el mes de esa fecha: el 15, o el 30 (en febrero, el último día).
+        // Si cae en fin de semana o festivo, se paga el día hábil anterior.
         public static DateTime DiaPago(int q, DateTime mes)
         {
-            return new DateTime(mes.Year, mes.Month, q == 1 ? 15 : Math.Min(30, DateTime.DaysInMonth(mes.Year, mes.Month)));
+            DateTime d = new DateTime(mes.Year, mes.Month, q == 1 ? 15 : Math.Min(30, DateTime.DaysInMonth(mes.Year, mes.Month)));
+            while (d.DayOfWeek == DayOfWeek.Saturday || d.DayOfWeek == DayOfWeek.Sunday || Festivo(d)) d = d.AddDays(-1);
+            return d;
         }
 
-        // Al llegar el día 15 o 30 sin pago queda en rojo, aunque cambie el mes, hasta que se registre uno.
+        static readonly int[] FestivosFijos = { 101, 501, 720, 807, 1208, 1225 };                 // mes y día
+        static readonly int[] FestivosLunes = { 106, 319, 629, 709, 815, 1012, 1101, 1111 };      // pasan al lunes siguiente (709: Ley 2578 de 2026)
+        static readonly int[] FestivosPascua = { -3, -2, 43, 64, 71 };                            // días desde el domingo de Pascua
+
+        // Festivos de Colombia, calculados para cualquier año. El APK usa los mismos (dias.txt lo comprueba).
+        public static bool Festivo(DateTime d)
+        {
+            if (FestivosFijos.Contains(d.Month * 100 + d.Day)) return true;
+            if (d.DayOfWeek == DayOfWeek.Monday)
+                for (int i = 0; i < 7; i++) { DateTime x = d.AddDays(-i); if (FestivosLunes.Contains(x.Month * 100 + x.Day)) return true; }
+            return FestivosPascua.Contains((d.Date - Pascua(d.Year)).Days);
+        }
+
+        static DateTime Pascua(int y)
+        {
+            int a = y % 19, b = y / 100, c = y % 100, h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+            int l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7, m = (a + 11 * h + 22 * l) / 451, n = h + l - 7 * m + 114;
+            return new DateTime(y, n / 31, n % 31 + 1);
+        }
+
+        // Al llegar el día de pago sin registrarlo queda en rojo, aunque cambie el mes, hasta que se registre uno.
         // Pagada queda en verde hasta que termine el mes. Un pago hecho antes del día cubre la del mes anterior
         // si quedó debiendo; si no, es un pago adelantado. No cuentan los días anteriores a la creación del concepto.
         // El APK hace lo mismo en Datos.kt (estados.txt lo comprueba).
@@ -1656,7 +1679,7 @@ namespace ControlGastos
                 long a, b; Store.PagoDelMes(c, DateTime.Now, out a, out b);
                 total += q == 1 ? a : b;
             }
-            return "QUINCENA " + (q == 1 ? "15" : "30") + "   ·   " + UI.Money(total) + " este mes";
+            return "QUINCENA " + (q == 1 ? "15" : "30") + "   ·   " + UI.Money(total) + " este mes   ·   se paga el " + Store.DiaPago(q, DateTime.Now).ToString("dddd d", UI.Es);
         }
 
         void LlenarDetalle()

@@ -43,6 +43,14 @@ class DatosTest {
         }
     }
 
+    /** dias.txt lo genera el .exe: día de pago de las dos quincenas de cada mes, de 2026 a 2060. */
+    @Test fun diasDePagoIgualQueWindows() {
+        val l = javaClass.classLoader!!.getResource("dias.txt")!!.readText(Charsets.UTF_8).trimEnd().split("\n")
+        assertEquals(840, l.size)
+        for (x in l) { val (mes, q, dia) = x.split(","); assertEquals("$mes quincena $q", dia, Datos().diaPago(q.toInt(), mes)) }
+        assertEquals("viernes 29", Fmt.diaSemana("2027-01-29"))
+    }
+
     @Test fun quincenas() {
         val d = Datos()
         fun c(q15: Long, q30: Long, v: String = "", i: Long = 1000) = Concepto(id = d.conceptos.size + 1, esDeuda = true, inicial = i, q15 = q15, q30 = q30, vence = v).also { d.conceptos.add(it) }

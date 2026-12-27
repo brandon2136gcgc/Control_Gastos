@@ -24,6 +24,10 @@ Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Docume
 
 ## Versiones
 
+### V6
+- Si el día 15 o 30 cae en fin de semana o festivo de Colombia, el rojo y el verde usan el día hábil anterior.
+- Cada quincena muestra qué día se paga.
+
 ### V5
 - Lo que toca pagar se pone en rojo al llegar el día 15 o 30, y en verde al registrar el pago.
 - Botón para marcar como pagado un gasto fijo.
