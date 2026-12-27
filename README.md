@@ -1,14 +1,33 @@
 # Control de gastos
 
-Aplicación de Windows para llevar deudas, abonos y gastos fijos por quincena.
-No necesita instalación: descarga el `.exe` más reciente de la carpeta [versiones](versiones) y ábrelo.
+Aplicación para llevar deudas, abonos y gastos fijos por quincena, en Windows y Android, con los mismos datos en los dos.
+Los programas están en la carpeta [versiones](versiones). Empiezan en blanco: no traen datos de nadie.
 
-Los datos se guardan solo en tu equipo, en `Documentos\ControlGastos`. No se suben a este repositorio.
+- **Windows:** `Instalador-ControlGastos-VN.exe`. No necesita administrador. `ControlGastos-VN.exe` es el mismo programa sin instalar.
+- **Android 7 o superior:** `ControlGastos-VN.apk`. Android pedirá permiso para instalar apps de ese origen.
 
-Desde la V2 se actualiza sola: al abrirla (y cada hora mientras siga abierta) busca una versión nueva aquí,
-la descarga y la instala. Quien tenga la V1 debe descargar una vez la más reciente.
+Se actualizan solas: buscan aquí una versión nueva al abrirse y comprueban su huella antes de instalarla.
+
+## Sincronizar el PC y el celular
+
+Cada persona usa su propio repositorio **privado** de GitHub; las apps se niegan a sincronizar con uno público.
+
+1. Crea un repositorio privado llamado `Control_Gastos_Datos`.
+2. Crea un token (*fine-grained*) con acceso solo a ese repositorio y permiso **Contents: Read and write**.
+3. En Windows: **Sincronizar**, pega el token y **Conectar**.
+4. En el celular: **Sincronizar**, pega el mismo token y **Conectar**.
+
+Con la app abierta, los cambios pasan de un equipo al otro en unos segundos. Sin internet se guardan y se envían después.
+El token es como una contraseña: no lo compartas ni lo subas a ningún repositorio.
+
+Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Documentos\ControlGastos`).
 
 ## Versiones
+
+### V3
+- App para Android, con las mismas funciones que la de Windows.
+- Sincronización entre equipos con un token de GitHub.
+- Instalador para Windows.
 
 ### V2
 - Actualización automática desde este repositorio.

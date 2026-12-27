@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("2.0")]
+[assembly: AssemblyFileVersion("3.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
@@ -37,6 +37,8 @@ namespace ControlGastos
         public string Vence;      // yyyy-MM-dd si es una deuda de pago único; vacío si va por cuotas
         public string Creada;     // yyyy-MM-dd
         public string Nota;
+        public long Alta;         // cuándo se creó y se modificó, en ms desde 1970 (para ordenar y sincronizar)
+        public long Mod;
     }
 
     public class Abono
@@ -47,14 +49,18 @@ namespace ControlGastos
         public long Valor;
         public string Tipo;       // Pago total / Cuota quincena 15 / Cuota quincena 30 / Otro valor
         public string Nota;
+        public long Alta;
+        public long Mod;
     }
 
     public class Datos
     {
-        public int Version = 1;
-        public int SigId = 1;
+        public const int Formato = 2;
+        public int Version = Formato;
         public long IngresoQ15;
         public long IngresoQ30;
+        public long IngresoMod;
+        public List<int> Borrados = new List<int>();   // Ids eliminados, para que otro equipo no los devuelva
         public List<Concepto> Conceptos = new List<Concepto>();
         public List<Abono> Abonos = new List<Abono>();
     }
@@ -62,6 +68,7 @@ namespace ControlGastos
     static class Store
     {
         public static string Ruta;
+        public static bool Prueba;      // datos indicados con /datos
         public static Datos D = new Datos();
 
         public static bool Cargar()
@@ -97,19 +104,66 @@ namespace ControlGastos
                     "Control de gastos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             RespaldoDiario();
+            if (Migrar(D)) return Guardar();
             return true;
         }
 
         static Datos Leer(string ruta)
         {
-            Datos d = new JavaScriptSerializer().Deserialize<Datos>(File.ReadAllText(ruta, Encoding.UTF8));
+            return DeTexto(File.ReadAllText(ruta, Encoding.UTF8));
+        }
+
+        static readonly DateTime Epoca = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        public static long Ahora() { return (long)(DateTime.UtcNow - Epoca).TotalMilliseconds; }
+
+        public static string ATexto(Datos d) { return new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(d); }
+
+        // Hasta la V2 los Id eran 1, 2, 3...: dos equipos distintos repetirían los mismos. Se cambian por Ids al azar.
+        const int IdMinimo = 1000000;
+        static bool Migrar(Datos d)
+        {
+            d.Version = Datos.Formato;
+            if (d.Conceptos.All(c => c.Id >= IdMinimo) && d.Abonos.All(a => a.Id >= IdMinimo)) return false;
+            Dictionary<int, int> nuevos = new Dictionary<int, int>();
+            long n = 1;
+            foreach (Concepto c in d.Conceptos)
+                if (c.Id < IdMinimo) { int id = NuevoId(); nuevos[c.Id] = id; c.Id = id; c.Alta = n++; c.Mod = Ahora(); }
+            foreach (Abono a in d.Abonos)
+            {
+                int id;
+                if (nuevos.TryGetValue(a.ConceptoId, out id)) a.ConceptoId = id;
+                if (a.Id < IdMinimo) { a.Id = NuevoId(); a.Alta = n++; a.Mod = Ahora(); }
+            }
+            if (d.IngresoMod == 0 && d.IngresoQ15 + d.IngresoQ30 > 0) d.IngresoMod = Ahora();
+            return true;
+        }
+
+        // Une lo que llegó de otro equipo con lo de aquí. Falso si no se pudo guardar.
+        public static bool Mezclar(Datos remoto)
+        {
+            Datos antes = D, m = Mezcla.Unir(D, remoto);
+            if (Mezcla.Canon(m) == Mezcla.Canon(antes)) return true;
+            D = m;
+            if (Guardar()) return true;
+            D = antes;
+            return false;
+        }
+
+        public static void Borrar(Concepto c)
+        {
+            foreach (Abono a in D.Abonos.Where(x => x.ConceptoId == c.Id).ToList()) Borrar(a);
+            D.Conceptos.Remove(c); D.Borrados.Add(c.Id);
+        }
+
+        public static void Borrar(Abono a) { D.Abonos.Remove(a); D.Borrados.Add(a.Id); }
+
+        public static Datos DeTexto(string json)
+        {
+            Datos d = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Datos>(json);
             if (d == null) throw new InvalidDataException("El archivo está vacío.");
             if (d.Conceptos == null) d.Conceptos = new List<Concepto>();
             if (d.Abonos == null) d.Abonos = new List<Abono>();
-            int max = 0;
-            foreach (Concepto c in d.Conceptos) max = Math.Max(max, c.Id);
-            foreach (Abono a in d.Abonos) max = Math.Max(max, a.Id);
-            if (d.SigId <= max) d.SigId = max + 1;
+            if (d.Borrados == null) d.Borrados = new List<int>();
             return d;
         }
 
@@ -132,12 +186,13 @@ namespace ControlGastos
         {
             try
             {
-                string json = new JavaScriptSerializer().Serialize(D);
+                string json = ATexto(D);
                 string tmp = Ruta + ".tmp";
                 File.WriteAllText(tmp, json, new UTF8Encoding(false));
                 if (File.Exists(Ruta)) File.Copy(Ruta, Ruta + ".bak", true);
                 File.Copy(tmp, Ruta, true);
                 File.Delete(tmp);
+                Sync.Avisar();
                 return true;
             }
             catch (Exception ex)
@@ -148,12 +203,20 @@ namespace ControlGastos
             }
         }
 
-        public static int NuevoId() { return D.SigId++; }
+        static readonly Random azar = new Random(Guid.NewGuid().GetHashCode());
+        public static int NuevoId()
+        {
+            while (true)
+            {
+                int id = azar.Next(IdMinimo, int.MaxValue);
+                if (D.Conceptos.All(c => c.Id != id) && D.Abonos.All(a => a.Id != id) && !D.Borrados.Contains(id)) return id;
+            }
+        }
 
         public static List<Abono> AbonosDe(Concepto c)
         {
             return D.Abonos.Where(a => a.ConceptoId == c.Id)
-                .OrderByDescending(a => a.Fecha ?? "").ThenByDescending(a => a.Id).ToList();
+                .OrderByDescending(a => a.Fecha ?? "").ThenByDescending(a => a.Alta).ToList();
         }
 
         public static long Abonado(Concepto c)
@@ -1101,14 +1164,19 @@ namespace ControlGastos
             header = new Panel(); header.Dock = DockStyle.Top; header.Height = UI.S(68); header.BackColor = UI.Header;
             Label titulo = UI.Lbl("Control de gastos", UI.H1, Color.White); titulo.SetBounds(UI.S(14), UI.S(8), UI.S(420), UI.S(32)); header.Controls.Add(titulo);
             subtitulo = UI.Lbl("", UI.Base, Color.FromArgb(170, 184, 208)); subtitulo.SetBounds(UI.S(17), UI.S(39), UI.S(600), UI.S(22)); header.Controls.Add(subtitulo);
-            Btn bIng = new Btn("Ingresos de la quincena", BK.Dark, 190);
+            Btn bIng = new Btn("Ingresos", BK.Dark, 100);
             bIng.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             bIng.Location = new Point(header.Width - UI.S(16) - bIng.Width, (header.Height - bIng.Height) / 2);
             bIng.Click += delegate { Ingresos(); };
             header.Controls.Add(bIng);
+            btnSync = new Btn("Sincronizar", BK.Dark, 160);
+            btnSync.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnSync.Location = new Point(bIng.Left - UI.S(10) - btnSync.Width, bIng.Top);
+            btnSync.Click += delegate { using (SyncForm f = new SyncForm()) f.ShowDialog(this); PintarSync(); };
+            header.Controls.Add(btnSync); btnSync.BringToFront();
             btnActualizar = new Btn("", BK.Primary, 230);
             btnActualizar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnActualizar.Location = new Point(bIng.Left - UI.S(10) - btnActualizar.Width, bIng.Top);
+            btnActualizar.Location = new Point(btnSync.Left - UI.S(10) - btnActualizar.Width, bIng.Top);
             btnActualizar.Visible = false;
             btnActualizar.Click += delegate
             {
@@ -1134,11 +1202,52 @@ namespace ControlGastos
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            if (Capturando) return;
+            Sync.Cambio = delegate { try { BeginInvoke((MethodInvoker)PintarSync); } catch (InvalidOperationException) { } };
+            Sync.Aplicar = AplicarRemoto;
+            PintarSync();
+            Sync.Iniciar();
             if (!Updater.Activo) return;
             Updater.Buscar(AvisoVersion);
             relojAct = new System.Windows.Forms.Timer(); relojAct.Interval = 3600 * 1000;
             relojAct.Tick += delegate { Updater.Buscar(AvisoVersion); };
             relojAct.Start();
+        }
+
+        public bool Capturando;
+        Btn btnSync;
+        [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+
+        // Llega del hilo de sincronización. Con un diálogo abierto (ventana deshabilitada) no se toca nada:
+        // el diálogo está usando esos objetos; se aplica en la siguiente vuelta.
+        Datos AplicarRemoto(Datos remoto)
+        {
+            Datos r = null;
+            Invoke((MethodInvoker)delegate
+            {
+                if (!IsWindowEnabled(Handle)) return;
+                Datos antes = Store.D;
+                if (!Store.Mezclar(remoto)) return;
+                if (Store.D != antes) Recargar();
+                r = Store.DeTexto(Store.ATexto(Store.D));   // copia: el envío ocurre en otro hilo
+            });
+            return r;
+        }
+
+        void PintarSync()
+        {
+            string t = Sync.Token == null ? "Sincronizar"
+                : Sync.Estado == SyncEstado.AlDia ? "Sincronizado"
+                : Sync.Estado == SyncEstado.SinConexion ? "Sin conexión"
+                : Sync.Estado == SyncEstado.Error ? "Revisar sincronía" : "Sincronizando…";
+            if (btnSync.Text != t) { btnSync.Text = t; btnSync.Invalidate(); }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            Sync.Lento = WindowState == FormWindowState.Minimized;
+            if (!Sync.Lento) Sync.Avisar();
         }
 
         void AvisoVersion(int version, bool instalada)
@@ -1380,7 +1489,7 @@ namespace ControlGastos
             foreach (Concepto c in Store.D.Conceptos) nombres[c.Id] = c.Nombre;
             lvMovs.BeginUpdate(); lvMovs.Items.Clear();
             long total = 0; int n = 0;
-            foreach (Abono a in Store.D.Abonos.Where(x => id == 0 || x.ConceptoId == id).OrderByDescending(x => x.Fecha ?? "").ThenByDescending(x => x.Id))
+            foreach (Abono a in Store.D.Abonos.Where(x => id == 0 || x.ConceptoId == id).OrderByDescending(x => x.Fecha ?? "").ThenByDescending(x => x.Alta))
             {
                 string nom; if (!nombres.TryGetValue(a.ConceptoId, out nom)) nom = "(eliminada)";
                 ListViewItem it = new ListViewItem(new string[] { UI.Fecha(a.Fecha), nom, a.Tipo ?? "", UI.Money(a.Valor), a.Nota ?? "" });
@@ -1417,7 +1526,7 @@ namespace ControlGastos
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 Abono a = f.Resultado;
-                a.Id = Store.NuevoId();
+                a.Id = Store.NuevoId(); a.Alta = a.Mod = Store.Ahora();
                 Store.D.Abonos.Add(a);
                 if (!Store.Guardar()) { Store.D.Abonos.Remove(a); return; }
                 Recargar();
@@ -1437,14 +1546,11 @@ namespace ControlGastos
         {
             using (ConceptoForm f = new ConceptoForm(c, c.EsDeuda))
             {
-                string copia = new JavaScriptSerializer().Serialize(Store.D);
+                string copia = Store.ATexto(Store.D);
                 if (f.ShowDialog(this) != DialogResult.OK) return;
-                if (f.Eliminar)
-                {
-                    Store.D.Abonos.RemoveAll(a => a.ConceptoId == c.Id);
-                    Store.D.Conceptos.Remove(c);
-                }
-                if (!Store.Guardar()) Store.D = new JavaScriptSerializer().Deserialize<Datos>(copia);
+                if (f.Eliminar) Store.Borrar(c);
+                else c.Mod = Math.Max(Store.Ahora(), c.Mod + 1);
+                if (!Store.Guardar()) Store.D = Store.DeTexto(copia);
                 Recargar();
             }
         }
@@ -1454,7 +1560,7 @@ namespace ControlGastos
             using (ConceptoForm f = new ConceptoForm(null, esDeuda))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
-                f.C.Id = Store.NuevoId();
+                f.C.Id = Store.NuevoId(); f.C.Alta = f.C.Mod = Store.Ahora();
                 Store.D.Conceptos.Add(f.C);
                 if (!Store.Guardar()) { Store.D.Conceptos.Remove(f.C); return; }
                 Recargar();
@@ -1464,11 +1570,12 @@ namespace ControlGastos
 
         void Ingresos()
         {
-            long a = Store.D.IngresoQ15, b = Store.D.IngresoQ30;
+            long a = Store.D.IngresoQ15, b = Store.D.IngresoQ30, m = Store.D.IngresoMod;
             using (IngresosForm f = new IngresosForm())
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
-                if (!Store.Guardar()) { Store.D.IngresoQ15 = a; Store.D.IngresoQ30 = b; }
+                Store.D.IngresoMod = Math.Max(Store.Ahora(), m + 1);
+                if (!Store.Guardar()) { Store.D.IngresoQ15 = a; Store.D.IngresoQ30 = b; Store.D.IngresoMod = m; }
                 resumen.Invalidate();
             }
         }
@@ -1482,8 +1589,8 @@ namespace ControlGastos
             if (c != null) msg += "\n\nEl saldo de la deuda volverá a subir " + UI.Money(a.Valor) + "." + (Store.Pagada(c) ? " La deuda saldrá del histórico y quedará activa otra vez." : "");
             if (MessageBox.Show(this, msg, "Eliminar abono", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             int pos = Store.D.Abonos.IndexOf(a);
-            Store.D.Abonos.Remove(a);
-            if (!Store.Guardar()) { Store.D.Abonos.Insert(pos, a); return; }
+            Store.Borrar(a);
+            if (!Store.Guardar()) { Store.D.Abonos.Insert(pos, a); Store.D.Borrados.Remove(a.Id); return; }
             Recargar();
         }
 
@@ -1495,10 +1602,9 @@ namespace ControlGastos
             string msg = "¿Eliminar \"" + c.Nombre + "\" del histórico?\n\nSe borrará la deuda pagada y sus " + n + (n == 1 ? " abono" : " abonos") +
                 " (" + UI.Money(Store.Abonado(c)) + ").\n\nEsta acción no se puede deshacer.";
             if (MessageBox.Show(this, msg, "Eliminar del histórico", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
-            string copia = new JavaScriptSerializer().Serialize(Store.D);
-            Store.D.Abonos.RemoveAll(a => a.ConceptoId == c.Id);
-            Store.D.Conceptos.Remove(c);
-            if (!Store.Guardar()) Store.D = new JavaScriptSerializer().Deserialize<Datos>(copia);
+            string copia = Store.ATexto(Store.D);
+            Store.Borrar(c);
+            if (!Store.Guardar()) Store.D = Store.DeTexto(copia);
             Recargar();
         }
 
@@ -1507,6 +1613,7 @@ namespace ControlGastos
         public void Capturar(string ruta, int tab, string dlg)
         {
             StartPosition = FormStartPosition.Manual; Location = new Point(40, 40);
+            Capturando = true;
             Show(); SelTab(tab); Application.DoEvents();
             Form f = this;
             Concepto c = Store.DeudasActivas().FirstOrDefault();
@@ -1516,6 +1623,7 @@ namespace ControlGastos
             else if (dlg == "abonounico") f = new AbonoForm(Store.DeudasActivas().First(x => Store.EsUnico(x)));
             else if (dlg == "editar" && c != null) f = new ConceptoForm(c, true);
             else if (dlg == "ingresos") f = new IngresosForm();
+            else if (dlg == "sync") f = new SyncForm();
             if (f != this) { f.StartPosition = FormStartPosition.Manual; f.Location = new Point(80, 80); f.Show(this); }
             Application.DoEvents(); Thread.Sleep(300); Application.DoEvents();
             using (Bitmap b = new Bitmap(f.Width, f.Height))
@@ -1658,7 +1766,9 @@ namespace ControlGastos
             {
                 string a = args[i].ToLowerInvariant();
                 if (a == "/icono" && i + 1 < args.Length) { UI.GuardarIcono(args[i + 1]); return; }
-                if (a == "/datos" && i + 1 < args.Length) Store.Ruta = args[++i];
+                if (a == "/desinstalar") { Instalada.Desinstalar(args.Any(x => x.ToLowerInvariant() == "/silencioso")); return; }
+                if (a == "/datos" && i + 1 < args.Length) { Store.Ruta = args[++i]; Store.Prueba = true; }
+                else if (a == "/api" && i + 1 < args.Length) Sync.Api = args[++i];
                 else if (a == "/captura" && i + 1 < args.Length) captura = args[++i];
                 else if (a == "/tab" && i + 1 < args.Length) tab = int.Parse(args[++i]);
                 else if (a == "/dlg" && i + 1 < args.Length) dlg = args[++i];
@@ -1681,9 +1791,12 @@ namespace ControlGastos
                 return;
             }
             if (!Store.Cargar()) return;
+            Instalada.AnotarVersion();
+            if (!Store.Prueba || Sync.Api.StartsWith("http://127.0.0.1")) Sync.CargarToken();
             MainForm f = new MainForm();
             if (captura != null) { f.Capturar(captura, tab, dlg); return; }
             Application.Run(f);
+            Sync.Terminar();
             GC.KeepAlive(m);
         }
     }
