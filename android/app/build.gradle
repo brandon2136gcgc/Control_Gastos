@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// La contraseña de la llave NO está en el repositorio: llega del Secret ANDROID_KEYSTORE_PASSWORD de GitHub Actions.
+def llave = file('../firma/control-gastos.p12')
+def clave = System.getenv('ANDROID_KEYSTORE_PASSWORD')
+def firmar = llave.exists() && clave
+
+android {
+    namespace 'io.github.brandon2136gcgc.controlgastos'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.brandon2136gcgc.controlgastos'
+        minSdk 24
+        targetSdk 34
+        // NO cambiar a mano: Publicar.ps1 pone aquí la misma versión que la app de Windows
+        versionCode 3
+        versionName '3'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    signingConfigs {
+        if (firmar) {
+            release {
+                storeFile llave
+                storeType 'PKCS12'
+                storePassword clave
+                keyAlias 'controlgastos'
+                keyPassword clave
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (firmar) signingConfig signingConfigs.release
+        }
+    }
+
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+}

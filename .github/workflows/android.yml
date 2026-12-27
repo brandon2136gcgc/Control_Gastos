@@ -1,0 +1,98 @@
+# Compila, prueba y firma el APK de Android y lo deja en versiones/.
+#
+# Android solo acepta una actualización firmada con la MISMA llave que la versión instalada. La llave
+# (android/firma/control-gastos.p12) se crea sola la primera vez y queda cifrada con una contraseña que solo
+# existe como Secret del repositorio: Settings > Secrets and variables > Actions > New repository secret
+#   Name: ANDROID_KEYSTORE_PASSWORD     Secret: una contraseña larga (guárdala también en un lugar seguro)
+# Sin ese secreto se compila y se prueba, pero no se publica ningún APK.
+name: APK Android
+
+on:
+  push:
+    branches: [main, desarrollo]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Compilar y probar los calculos y la mezcla
+        run: |
+          set -o pipefail; mkdir -p salida
+          gradle -p android --no-daemon testDebugUnitTest assembleDebug assembleDebugAndroidTest 2>&1 | tee salida/gradle.txt
+      - name: Activar KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Probar la app en un telefono virtual
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          profile: pixel_4
+          disable-animations: true
+          script: bash android/probar.sh
+      - name: Guardar capturas y registros en la rama pruebas-android
+        if: always()
+        run: |
+          cp -r android/app/build/reports/tests salida/ 2>/dev/null || true
+          cd salida; git init -q -b pruebas-android
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A; git commit -q -m "Pruebas de ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" pruebas-android
+
+  apk:
+    needs: probar
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Aviso si falta la contrasena de firma
+        if: env.ANDROID_KEYSTORE_PASSWORD == ''
+        run: echo "::warning::Falta el secreto ANDROID_KEYSTORE_PASSWORD - no se publica ningun APK."
+      - name: Llave de firma (se crea solo la primera vez)
+        if: env.ANDROID_KEYSTORE_PASSWORD != ''
+        run: |
+          if [ ! -f android/firma/control-gastos.p12 ]; then
+            mkdir -p android/firma
+            keytool -genkeypair -keystore android/firma/control-gastos.p12 -storetype PKCS12 \
+              -alias controlgastos -keyalg RSA -keysize 2048 -validity 20000 \
+              -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEYSTORE_PASSWORD \
+              -dname "CN=Control de gastos"
+          fi
+      - name: Compilar, firmar y publicar
+        if: env.ANDROID_KEYSTORE_PASSWORD != ''
+        run: |
+          gradle -p android --no-daemon assembleRelease
+          VER=$(grep -oP "versionName\s+'\K[^']+" android/app/build.gradle)
+          APK="versiones/ControlGastos-V$VER.apk"
+          mkdir -p versiones
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify android/app/build/outputs/apk/release/app-release.apk
+          cp android/app/build/outputs/apk/release/app-release.apk "$APK"
+          printf 'version=%s\nfile=%s\nsha256=%s\n' "$VER" "$APK" "$(sha256sum "$APK" | cut -d' ' -f1)" > versiones/android.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/firma/control-gastos.p12 "$APK" versiones/android.txt
+          git commit -m "APK Android V$VER [skip ci]" || exit 0
+          git pull --rebase origin main
+          git push origin HEAD:main

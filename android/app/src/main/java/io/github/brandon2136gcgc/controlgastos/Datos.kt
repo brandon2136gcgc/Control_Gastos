@@ -1,0 +1,174 @@
+package io.github.brandon2136gcgc.controlgastos
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+
+// Mismo formato y mismas reglas que la app de Windows (ControlGastos.cs y Sync.cs).
+// casos.txt, generado por el .exe, comprueba que las dos mezclan igual.
+
+data class Concepto(
+    var id: Int = 0, var nombre: String = "", var esDeuda: Boolean = false, var inicial: Long = 0,
+    var q15: Long = 0, var q30: Long = 0, var vence: String = "", var creada: String = "", var nota: String = "",
+    var alta: Long = 0, var mod: Long = 0
+) {
+    val unico get() = esDeuda && vence.isNotEmpty()
+    fun clave() = listOf("C", id, nombre, if (esDeuda) "1" else "0", inicial, q15, q30, vence, creada, nota, alta, mod).joinToString(SEP)
+}
+
+data class Abono(
+    var id: Int = 0, var conceptoId: Int = 0, var fecha: String = "", var valor: Long = 0,
+    var tipo: String = "", var nota: String = "", var alta: Long = 0, var mod: Long = 0
+) {
+    fun clave() = listOf("A", id, conceptoId, fecha, valor, tipo, nota, alta, mod).joinToString(SEP)
+}
+
+const val SEP = "\u001f"
+
+class Datos {
+    var version = FORMATO
+    var ingresoQ15 = 0L
+    var ingresoQ30 = 0L
+    var ingresoMod = 0L
+    var conceptos: MutableList<Concepto> = ArrayList()
+    var abonos: MutableList<Abono> = ArrayList()
+    var borrados: MutableList<Int> = ArrayList()
+
+    fun canon(): String {
+        val sb = StringBuilder()
+        sb.append(listOf("I", ingresoQ15, ingresoQ30, ingresoMod).joinToString(SEP)).append('\n')
+        conceptos.sortedBy { it.id }.forEach { sb.append(it.clave()).append('\n') }
+        abonos.sortedBy { it.id }.forEach { sb.append(it.clave()).append('\n') }
+        borrados.distinct().sorted().forEach { sb.append("B").append(SEP).append(it).append('\n') }
+        return sb.toString()
+    }
+
+    fun aTexto(): String {
+        val o = JSONObject()
+        o.put("Version", FORMATO).put("IngresoQ15", ingresoQ15).put("IngresoQ30", ingresoQ30).put("IngresoMod", ingresoMod)
+        val cs = JSONArray()
+        for (c in conceptos) cs.put(JSONObject().put("Id", c.id).put("Nombre", c.nombre).put("EsDeuda", c.esDeuda).put("Inicial", c.inicial)
+            .put("Q15", c.q15).put("Q30", c.q30).put("Vence", c.vence).put("Creada", c.creada).put("Nota", c.nota).put("Alta", c.alta).put("Mod", c.mod))
+        val ab = JSONArray()
+        for (a in abonos) ab.put(JSONObject().put("Id", a.id).put("ConceptoId", a.conceptoId).put("Fecha", a.fecha).put("Valor", a.valor)
+            .put("Tipo", a.tipo).put("Nota", a.nota).put("Alta", a.alta).put("Mod", a.mod))
+        val bo = JSONArray()
+        for (b in borrados) bo.put(b)
+        return o.put("Conceptos", cs).put("Abonos", ab).put("Borrados", bo).toString()
+    }
+
+    // ---- cálculos
+
+    fun abonosDe(c: Concepto) = abonos.filter { it.conceptoId == c.id }.sortedWith(POR_FECHA)
+    fun abonado(c: Concepto): Long = abonos.filter { it.conceptoId == c.id }.sumOf { it.valor }
+    fun saldo(c: Concepto): Long = maxOf(0L, c.inicial - abonado(c))
+    fun pagada(c: Concepto) = c.esDeuda && saldo(c) <= 0
+    fun deudasActivas() = conceptos.filter { it.esDeuda && !pagada(it) }
+    fun deudasPagadas() = conceptos.filter { pagada(it) }.sortedWith(compareByDescending<Concepto> { fechaPago(it) }.thenBy { it.nombre })
+    fun fijos() = conceptos.filter { !it.esDeuda }
+    fun vigentes() = conceptos.filter { !pagada(it) }
+    fun fechaPago(c: Concepto): String = abonos.filter { it.conceptoId == c.id }.maxOfOrNull { it.fecha } ?: ""
+
+    /** Lo que toca pagar este mes en cada quincena. Un pago único cuenta por su saldo solo en el mes en que
+     *  vence; si ya venció, cuenta en la quincena actual hasta que se pague. hoy = yyyy-MM-dd */
+    fun pagoDelMes(c: Concepto, hoy: String): Pair<Long, Long> {
+        if (!c.unico) return Pair(c.q15, c.q30)
+        val v = if (c.vence < hoy) hoy else c.vence
+        if (v.take(7) != hoy.take(7)) return Pair(0L, 0L)
+        return if (v.substring(8).toInt() <= 15) Pair(saldo(c), 0L) else Pair(0L, saldo(c))
+    }
+
+    companion object {
+        const val FORMATO = 2
+        val POR_FECHA: Comparator<Abono> = compareByDescending<Abono> { it.fecha }.thenByDescending { it.alta }
+
+        private fun JSONObject.txt(k: String): String = if (isNull(k)) "" else optString(k, "")
+
+        fun deTexto(json: String): Datos {
+            val o = JSONObject(json)
+            val d = Datos()
+            d.version = o.optInt("Version", 1)
+            d.ingresoQ15 = o.optLong("IngresoQ15"); d.ingresoQ30 = o.optLong("IngresoQ30"); d.ingresoMod = o.optLong("IngresoMod")
+            val cs = o.optJSONArray("Conceptos") ?: JSONArray()
+            for (i in 0 until cs.length()) {
+                val c = cs.getJSONObject(i)
+                d.conceptos.add(Concepto(c.getInt("Id"), c.txt("Nombre"), c.optBoolean("EsDeuda"), c.optLong("Inicial"), c.optLong("Q15"), c.optLong("Q30"),
+                    c.txt("Vence"), c.txt("Creada"), c.txt("Nota"), c.optLong("Alta"), c.optLong("Mod")))
+            }
+            val ab = o.optJSONArray("Abonos") ?: JSONArray()
+            for (i in 0 until ab.length()) {
+                val a = ab.getJSONObject(i)
+                d.abonos.add(Abono(a.getInt("Id"), a.optInt("ConceptoId"), a.txt("Fecha"), a.optLong("Valor"), a.txt("Tipo"), a.txt("Nota"), a.optLong("Alta"), a.optLong("Mod")))
+            }
+            val bo = o.optJSONArray("Borrados") ?: JSONArray()
+            for (i in 0 until bo.length()) d.borrados.add(bo.getInt(i))
+            return d
+        }
+
+        private fun gana(modA: Long, claveA: String, modB: Long, claveB: String) = if (modA != modB) modA > modB else claveA >= claveB
+
+        fun unir(a: Datos, b: Datos): Datos {
+            val r = Datos()
+            val borr = HashSet<Int>(a.borrados).apply { addAll(b.borrados) }
+            val cs = HashMap<Int, Concepto>()
+            for (c in a.conceptos + b.conceptos) {
+                if (c.id in borr) continue
+                val o = cs[c.id]
+                if (o == null || !gana(o.mod, o.clave(), c.mod, c.clave())) cs[c.id] = c
+            }
+            val ab = HashMap<Int, Abono>()
+            for (x in a.abonos + b.abonos) {
+                if (x.id in borr || x.conceptoId in borr) continue
+                val o = ab[x.id]
+                if (o == null || !gana(o.mod, o.clave(), x.mod, x.clave())) ab[x.id] = x
+            }
+            r.conceptos = cs.values.sortedWith(compareBy<Concepto> { it.alta }.thenBy { it.id }).toMutableList()
+            r.abonos = ab.values.sortedWith(compareBy<Abono> { it.alta }.thenBy { it.id }).toMutableList()
+            r.borrados = borr.sorted().toMutableList()
+            val ga = if (a.ingresoMod != b.ingresoMod) a.ingresoMod > b.ingresoMod
+                else if (a.ingresoQ15 != b.ingresoQ15) a.ingresoQ15 > b.ingresoQ15 else a.ingresoQ30 >= b.ingresoQ30
+            val g = if (ga) a else b
+            r.ingresoQ15 = g.ingresoQ15; r.ingresoQ30 = g.ingresoQ30; r.ingresoMod = g.ingresoMod
+            return r
+        }
+    }
+}
+
+object Fmt {
+    fun miles(v: Long): String {
+        val s = Math.abs(v).toString()
+        val sb = StringBuilder()
+        for (i in s.indices) {
+            if (i > 0 && (s.length - i) % 3 == 0) sb.append('.')
+            sb.append(s[i])
+        }
+        return sb.toString()
+    }
+
+    fun money(v: Long) = (if (v < 0) "-$ " else "$ ") + miles(v)
+
+    fun iso(c: Calendar): String = String.format(Locale.US, "%04d-%02d-%02d", c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+    fun hoy() = iso(Calendar.getInstance())
+    fun cal(iso: String): Calendar = Calendar.getInstance().apply {
+        clear(); set(iso.substring(0, 4).toInt(), iso.substring(5, 7).toInt() - 1, iso.substring(8, 10).toInt(), 12, 0)
+    }
+
+    fun fecha(iso: String) = if (iso.length == 10) iso.substring(8) + "/" + iso.substring(5, 7) + "/" + iso.substring(0, 4) else "Sin fecha"
+
+    fun mes(iso: String): String = SimpleDateFormat("MMMM 'de' yyyy", Locale("es", "CO")).format(cal(iso).time)
+
+    fun diasPara(iso: String): Int = Math.round((cal(iso).timeInMillis - cal(hoy()).timeInMillis) / 86400000.0).toInt()
+
+    fun textoVence(iso: String): String {
+        val d = diasPara(iso)
+        return when {
+            d == 0 -> "vence hoy"
+            d == 1 -> "vence mañana"
+            d > 1 -> "faltan $d días"
+            d == -1 -> "venció ayer"
+            else -> "venció hace ${-d} días"
+        }
+    }
+}

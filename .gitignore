@@ -1,12 +1,25 @@
-# Solo se publican el código y los ejecutables de la carpeta versiones.
+# Lista blanca: solo se publica código y programas.
 # Los datos personales viven en Documentos\ControlGastos y nunca van aquí.
-*
-!.gitignore
-!README.md
-!version.txt
-!ControlGastos.cs
-!ControlGastos.ico
-!Compilar.ps1
-!Publicar.ps1
-!versiones/
-!versiones/ControlGastos-V*.exe
+/*
+!/.gitignore
+!/.github/
+!/README.md
+!/version.txt
+!/ControlGastos.cs
+!/Sync.cs
+!/Instalador.cs
+!/ControlGastos.ico
+!/Compilar.ps1
+!/Publicar.ps1
+!/android/
+!/versiones/
+/versiones/*
+!/versiones/ControlGastos-V*.exe
+!/versiones/Instalador-ControlGastos-V*.exe
+!/versiones/ControlGastos-V*.apk
+!/versiones/android.txt
+build/
+.gradle/
+local.properties
+*.jks
+*.keystore
