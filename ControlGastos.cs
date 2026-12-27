@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("4.0")]
+[assembly: AssemblyFileVersion("5.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
@@ -63,6 +63,12 @@ namespace ControlGastos
         public List<int> Borrados = new List<int>();   // Ids eliminados, para que otro equipo no los devuelva
         public List<Concepto> Conceptos = new List<Concepto>();
         public List<Abono> Abonos = new List<Abono>();
+    }
+
+    // Cómo va el pago de una quincena: 0 todavía no toca, 1 toca pagar (rojo), 2 pagada (verde)
+    public class EstadoPago
+    {
+        public int Estado; public DateTime Vence; public List<Abono> Pagos = new List<Abono>();
     }
 
     static class Store
@@ -258,6 +264,55 @@ namespace ControlGastos
             return v.Day <= 15 ? 1 : 2;
         }
 
+        // Día de pago de la quincena en el mes de esa fecha: el 15, o el 30 (en febrero, el último día)
+        public static DateTime DiaPago(int q, DateTime mes)
+        {
+            return new DateTime(mes.Year, mes.Month, q == 1 ? 15 : Math.Min(30, DateTime.DaysInMonth(mes.Year, mes.Month)));
+        }
+
+        // Al llegar el día 15 o 30 sin pago queda en rojo, aunque cambie el mes, hasta que se registre uno.
+        // Pagada queda en verde hasta que termine el mes. Un pago hecho antes del día cubre la del mes anterior
+        // si quedó debiendo; si no, es un pago adelantado. No cuentan los días anteriores a la creación del concepto.
+        // El APK hace lo mismo en Datos.kt (estados.txt lo comprueba).
+        public static EstadoPago Pago(Concepto c, int q, DateTime hoy)
+        {
+            EstadoPago r = new EstadoPago(); hoy = hoy.Date;
+            if (EsUnico(c))
+            {
+                r.Vence = FechaVence(c);
+                r.Estado = Pagada(c) ? 2 : hoy >= r.Vence ? 1 : 0;
+                return r;
+            }
+            if (q != 1 && q != 2) return r;
+            string creada = c.Creada ?? "";
+            Dictionary<DateTime, List<Abono>> pagos = new Dictionary<DateTime, List<Abono>>();
+            foreach (Abono a in D.Abonos.Where(z => z.ConceptoId == c.Id && z.Fecha != null && z.Fecha.Length == 10 && (QuincenaAbono(z, c, hoy) & q) != 0)
+                .OrderBy(z => z.Fecha, StringComparer.Ordinal).ThenBy(z => z.Alta).ThenBy(z => z.Id))
+            {
+                DateTime f = DateTime.ParseExact(a.Fecha, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                DateTime dia = DiaPago(q, f), previo = DiaPago(q, f.AddMonths(-1));
+                if (f < dia && Cuenta(previo, creada) && !pagos.ContainsKey(previo)) dia = previo;
+                if (!pagos.ContainsKey(dia)) pagos[dia] = new List<Abono>();
+                pagos[dia].Add(a);
+            }
+            DateTime este = DiaPago(q, hoy), ant = DiaPago(q, hoy.AddMonths(-1));
+            r.Vence = este;
+            if (pagos.ContainsKey(este)) { r.Estado = 2; r.Pagos = pagos[este]; return r; }
+            if (hoy >= este) { r.Estado = Cuenta(este, creada) ? 1 : 0; return r; }
+            if (pagos.ContainsKey(ant))
+            {
+                if (!pagos[ant].Any(z => z.Fecha.Substring(0, 7) == hoy.ToString("yyyy-MM", CultureInfo.InvariantCulture))) return r;
+                r.Estado = 2; r.Vence = ant; r.Pagos = pagos[ant];
+            }
+            else if (Cuenta(ant, creada)) { r.Estado = 1; r.Vence = ant; }
+            return r;
+        }
+
+        static bool Cuenta(DateTime dia, string creada)
+        {
+            return string.CompareOrdinal(dia.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), creada) >= 0;
+        }
+
         // Un abono va en la quincena de su cuota; si no la dice, en la de su deuda; si esa no tiene una sola, en la de su fecha.
         public static int QuincenaAbono(Abono a, Concepto c, DateTime hoy)
         {
@@ -443,7 +498,7 @@ namespace ControlGastos
         }
     }
 
-    enum BK { Primary, Secondary, Danger, Dark }
+    enum BK { Primary, Secondary, Danger, Dark, Check }
 
     class Btn : Button
     {
@@ -475,6 +530,8 @@ namespace ControlGastos
             {
                 case BK.Primary:
                     fill = down ? Color.FromArgb(23, 64, 168) : hover ? UI.AccentDark : UI.Accent; fore = Color.White; border = fill; break;
+                case BK.Check:
+                    fill = down ? Color.FromArgb(14, 110, 52) : hover ? Color.FromArgb(18, 130, 62) : UI.Green; fore = Color.White; border = fill; break;
                 case BK.Danger:
                     fill = down ? Color.FromArgb(250, 215, 215) : hover ? Color.FromArgb(253, 232, 232) : Color.White; fore = UI.Red; border = Color.FromArgb(240, 180, 180); break;
                 case BK.Dark:
@@ -732,12 +789,13 @@ namespace ControlGastos
     {
         public Concepto C;
         public int Quincena;            // sección en la que está
-        Btn bAbonar, bVer, bEditar;
+        Btn bAbonar, bVer, bEditar, bCheck;
+        EstadoPago pago;
 
-        public DebtCard(Concepto c, MainForm owner)
+        public DebtCard(Concepto c, int q, MainForm owner)
         {
-            C = c;
-            BackColor = UI.Card;
+            C = c; Quincena = q; pago = Store.Pago(c, q, DateTime.Now);
+            BackColor = pago.Estado == 1 ? Color.FromArgb(254, 240, 240) : pago.Estado == 2 ? Color.FromArgb(235, 250, 240) : UI.Card;
             Margin = new Padding(0, 0, 0, UI.S(10));
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Height = UI.S(c.EsDeuda ? 114 : 74);
@@ -748,6 +806,12 @@ namespace ControlGastos
                 bVer = new Btn("Ver abonos", BK.Secondary, 100);
                 bVer.Click += delegate { owner.VerAbonos(C); };
                 Controls.Add(bAbonar); Controls.Add(bVer);
+            }
+            else if (q != 0)
+            {
+                bCheck = new Btn(pago.Estado == 2 ? "✓  Pagado" : "☐  Ya pagué", pago.Estado == 2 ? BK.Check : BK.Secondary, 120);
+                bCheck.Click += delegate { owner.MarcarPago(C, Quincena); };
+                Controls.Add(bCheck);
             }
             bEditar = new Btn("Editar", BK.Secondary, 80);
             bEditar.Click += delegate { owner.Editar(C); };
@@ -766,7 +830,11 @@ namespace ControlGastos
                 bVer.Location = new Point(bEditar.Left - gap - bVer.Width, y);
                 bAbonar.Location = new Point(bVer.Left - gap - bAbonar.Width, y);
             }
-            else bEditar.Location = new Point(Width - pad - bEditar.Width, (Height - bEditar.Height) / 2);
+            else
+            {
+                bEditar.Location = new Point(Width - pad - bEditar.Width, (Height - bEditar.Height) / 2);
+                if (bCheck != null) bCheck.Location = new Point(bEditar.Left - gap - bCheck.Width, bEditar.Top);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -775,9 +843,14 @@ namespace ControlGastos
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(UI.Bg);
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            UI.FillRound(g, UI.Card, r, UI.S(10));
-            UI.StrokeRound(g, UI.Border, 1f, r, UI.S(10));
+            Color tono = pago.Estado == 1 ? UI.Red : UI.Green;
+            if (pago.Estado != 0) r.Inflate(-1, -1);
+            UI.FillRound(g, BackColor, r, UI.S(10));
+            UI.StrokeRound(g, pago.Estado == 0 ? UI.Border : tono, pago.Estado == 0 ? 1f : 2f, r, UI.S(10));
             int pad = UI.S(16);
+            string aviso = pago.Estado == 0 ? "" : pago.Estado == 2 ? (C.EsDeuda ? "✓ Pagada" : "✓ Pagado") + " · quincena del " + pago.Vence.ToString("dd/MM")
+                : pago.Vence == DateTime.Today ? "Toca pagar hoy" : "Pendiente desde el " + pago.Vence.ToString("dd/MM/yyyy");
+            int avisoW = aviso == "" ? 0 : TextRenderer.MeasureText(aviso, UI.SmallBold).Width + UI.S(6);
             TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter;
             TextFormatFlags R = TextFormatFlags.Right | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter;
 
@@ -786,7 +859,8 @@ namespace ControlGastos
                 int rightW = UI.S(320);
                 int lw = Math.Max(UI.S(120), Width - rightW - 2 * pad);
                 long ab = Store.Abonado(C), saldo = Store.Saldo(C), mes = C.Q15 + C.Q30;
-                TextRenderer.DrawText(g, C.Nombre, UI.H2, new Rectangle(pad - UI.S(2), UI.S(10), lw, UI.S(28)), UI.Ink, L);
+                TextRenderer.DrawText(g, C.Nombre, UI.H2, new Rectangle(pad - UI.S(2), UI.S(10), lw - avisoW, UI.S(28)), UI.Ink, L);
+                TextRenderer.DrawText(g, aviso, UI.SmallBold, new Rectangle(pad, UI.S(10), lw, UI.S(28)), tono, R);
                 Rectangle bar = new Rectangle(pad, UI.S(46), lw, UI.S(8));
                 UI.FillRound(g, Color.FromArgb(230, 234, 241), bar, UI.S(4));
                 double p = C.Inicial > 0 ? Math.Min(1.0, (double)ab / C.Inicial) : 0;
@@ -817,10 +891,11 @@ namespace ControlGastos
             }
             else
             {
-                int btnW = bEditar.Width + UI.S(20);
+                int btnW = bEditar.Width + UI.S(20) + (bCheck == null ? 0 : bCheck.Width + UI.S(8));
                 int valW = UI.S(190);
                 int lw = Math.Max(UI.S(120), Width - 2 * pad - btnW - valW);
-                TextRenderer.DrawText(g, C.Nombre, UI.H2, new Rectangle(pad - UI.S(2), UI.S(11), lw, UI.S(28)), UI.Ink, L);
+                TextRenderer.DrawText(g, C.Nombre, UI.H2, new Rectangle(pad - UI.S(2), UI.S(11), lw - avisoW, UI.S(28)), UI.Ink, L);
+                TextRenderer.DrawText(g, aviso, UI.SmallBold, new Rectangle(pad, UI.S(11), lw, UI.S(28)), tono, R);
                 TextRenderer.DrawText(g, "Quincena 15: " + UI.Money(C.Q15) + "   ·   Quincena 30: " + UI.Money(C.Q30),
                     UI.Small, new Rectangle(pad, UI.S(40), lw, UI.S(20)), UI.Muted, L);
                 int vx = Width - pad - btnW - valW;
@@ -1103,6 +1178,8 @@ namespace ControlGastos
                 C.Creada = DateTime.Today.ToString("yyyy-MM-dd");
                 C.EsDeuda = esDeuda;
             }
+            // una cuota recién puesta empieza a contar desde hoy
+            else if (!unico && (C.Q15 == 0 && q15.Value > 0 || C.Q30 == 0 && q30.Value > 0)) C.Creada = DateTime.Today.ToString("yyyy-MM-dd");
             C.Nombre = n; C.Inicial = esDeuda ? total.Value : 0; C.Nota = nota.Text.Trim();
             C.Q15 = unico ? 0 : q15.Value; C.Q30 = unico ? 0 : q30.Value;
             C.Vence = unico ? vence.Value.ToString("yyyy-MM-dd") : "";
@@ -1113,7 +1190,7 @@ namespace ControlGastos
         {
             int n = Store.D.Abonos.Count(a => a.ConceptoId == C.Id);
             string msg = "¿Eliminar \"" + C.Nombre + "\"?";
-            if (n > 0) msg += "\n\nTambién se borrarán sus " + n + (n == 1 ? " abono" : " abonos") + " (" + UI.Money(abonado) + ").";
+            if (n > 0 && C.EsDeuda) msg += "\n\nTambién se borrarán sus " + n + (n == 1 ? " abono" : " abonos") + " (" + UI.Money(abonado) + ").";
             msg += "\n\nEsta acción no se puede deshacer.";
             if (MessageBox.Show(this, msg, "Eliminar", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             Eliminar = true;
@@ -1249,13 +1326,19 @@ namespace ControlGastos
 
             Controls.Add(contenido); Controls.Add(barraQ); Controls.Add(tabBar); Controls.Add(resumen); Controls.Add(header);
 
-            DateTime hoy = DateTime.Now;
+            Recargar();
+            SelTab(0);
+        }
+
+        DateTime diaPintado;
+        System.Windows.Forms.Timer relojDia;
+
+        void PonerFecha()
+        {
+            DateTime hoy = DateTime.Now; diaPintado = hoy.Date;
             string mes = hoy.ToString("MMMM 'de' yyyy", UI.Es);
             mes = char.ToUpper(mes[0]) + mes.Substring(1);
             subtitulo.Text = mes + "   ·   " + (hoy.Day <= 15 ? "Quincena 15 (del 1 al 15)" : "Quincena 30 (del 16 al " + DateTime.DaysInMonth(hoy.Year, hoy.Month) + ")");
-
-            Recargar();
-            SelTab(0);
         }
 
         // ---- actualización: al abrir y cada hora mientras siga abierta
@@ -1270,6 +1353,9 @@ namespace ControlGastos
             Sync.Aplicar = AplicarRemoto;
             PintarSync();
             Sync.Iniciar();
+            relojDia = new System.Windows.Forms.Timer(); relojDia.Interval = 60 * 1000;   // si cambia el día con la app abierta
+            relojDia.Tick += delegate { if (DateTime.Today != diaPintado && IsWindowEnabled(Handle)) Recargar(); };
+            relojDia.Start();
             if (!Updater.Activo) return;
             Updater.Buscar(AvisoVersion);
             relojAct = new System.Windows.Forms.Timer(); relojAct.Interval = 3600 * 1000;
@@ -1466,13 +1552,15 @@ namespace ControlGastos
 
         bool EnFiltro(Concepto c) { return quincena == 0 || (Store.Quincenas(c, DateTime.Now) & quincena) != 0; }
 
-        bool EnFiltro(Abono a, Concepto c) { return quincena == 0 || (Store.QuincenaAbono(a, c, DateTime.Now) & quincena) != 0; }
+        // los pagos marcados en gastos fijos no son abonos a deudas: solo pintan la tarjeta
+        bool EnFiltro(Abono a, Concepto c) { return c != null && !c.EsDeuda ? false : quincena == 0 || (Store.QuincenaAbono(a, c, DateTime.Now) & quincena) != 0; }
 
         string DeQuincena { get { return quincena == 0 ? "" : " en la quincena " + (quincena == 1 ? "15" : "30"); } }
 
         public void Recargar()
         {
             cargando = true;
+            PonerFecha();
             List<Concepto> act = Store.DeudasActivas().Where(EnFiltro).ToList(), fij = Store.Fijos().Where(EnFiltro).ToList(), pag = Store.DeudasPagadas().Where(EnFiltro).ToList();
 
             vacioDeudas.Text = "No tienes deudas activas" + DeQuincena + ".\nUsa \"+ Añadir nueva deuda\" para registrar una.";
@@ -1547,8 +1635,8 @@ namespace ControlGastos
                 f.Controls.Add(t);
                 foreach (Concepto c in grupo)
                 {
-                    DebtCard card = new DebtCard(c, this);
-                    card.Quincena = q; card.Width = w;
+                    DebtCard card = new DebtCard(c, q, this);
+                    card.Width = w;
                     f.Controls.Add(card);
                 }
             }
@@ -1637,6 +1725,23 @@ namespace ControlGastos
                     MessageBox.Show(this, "¡Terminaste de pagar \"" + c.Nombre + "\"!\n\nLa deuda pasó al histórico de deudas pagadas.",
                         "Deuda pagada", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
+        }
+
+        // Check de un gasto fijo: registra el pago de esa quincena, o lo quita si ya estaba.
+        public void MarcarPago(Concepto c, int q)
+        {
+            EstadoPago p = Store.Pago(c, q, DateTime.Now);
+            string copia = Store.ATexto(Store.D);
+            if (p.Estado == 2) foreach (Abono x in p.Pagos) Store.Borrar(x);
+            else
+            {
+                Abono a = new Abono();
+                a.Id = Store.NuevoId(); a.ConceptoId = c.Id; a.Alta = a.Mod = Store.Ahora();
+                a.Fecha = DateTime.Today.ToString("yyyy-MM-dd"); a.Valor = q == 1 ? c.Q15 : c.Q30; a.Tipo = "Cuota quincena " + (q == 1 ? "15" : "30");
+                Store.D.Abonos.Add(a);
+            }
+            if (!Store.Guardar()) Store.D = Store.DeTexto(copia);
+            Recargar();
         }
 
         public void VerAbonos(Concepto c)

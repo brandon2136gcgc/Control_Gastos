@@ -24,6 +24,10 @@ Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Docume
 
 ## Versiones
 
+### V5
+- Lo que toca pagar se pone en rojo al llegar el día 15 o 30, y en verde al registrar el pago.
+- Botón para marcar como pagado un gasto fijo.
+
 ### V4
 - Deudas y gastos separados por quincena, y filtro para ver solo la del 15 o la del 30.
 
