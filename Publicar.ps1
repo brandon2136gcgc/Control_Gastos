@@ -21,8 +21,11 @@ $build = Join-Path $env:TEMP "ControlGastos-build-$PID"
 New-Item -ItemType Directory -Force $build, "$PSScriptRoot\versiones" | Out-Null
 & "$PSScriptRoot\Compilar.ps1" -Salida $build
 Copy-Item "$build\ControlGastos.exe" "$PSScriptRoot\versiones\ControlGastos-$v.exe" -Force
+# version.txt es lo que consultan las apps instaladas para actualizarse solas.
+$sha = (Get-FileHash "$PSScriptRoot\versiones\ControlGastos-$v.exe" -Algorithm SHA256).Hash
+[IO.File]::WriteAllText("$PSScriptRoot\version.txt", "version=$($v.Substring(1))`nfile=versiones/ControlGastos-$v.exe`nsha256=$sha`n", (New-Object Text.UTF8Encoding($false)))
 try { Copy-Item "$build\ControlGastos.exe" "$PSScriptRoot\ControlGastos.exe" -Force }
-catch { "AVISO: la app está abierta; ControlGastos.exe local no se actualizó. Ciérrala y copia versiones\ControlGastos-$v.exe encima." }
+catch { "AVISO: la app está abierta; ControlGastos.exe local se actualizará solo." }
 Remove-Item $build -Recurse -Force
 
 $msg = "${v}: $Nota"

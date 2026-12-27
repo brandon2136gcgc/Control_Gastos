@@ -5,7 +5,13 @@ No necesita instalación: descarga el `.exe` más reciente de la carpeta [versio
 
 Los datos se guardan solo en tu equipo, en `Documentos\ControlGastos`. No se suben a este repositorio.
 
+Desde la V2 se actualiza sola: al abrirla (y cada hora mientras siga abierta) busca una versión nueva aquí,
+la descarga y la instala. Quien tenga la V1 debe descargar una vez la más reciente.
+
 ## Versiones
+
+### V2
+- Actualización automática desde este repositorio.
 
 ### V1
 - Deudas a cuotas, deudas de pago único con fecha fija y gastos fijos.

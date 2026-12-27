@@ -1,5 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -15,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("1.0")]
+[assembly: AssemblyFileVersion("2.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
@@ -1102,6 +1106,15 @@ namespace ControlGastos
             bIng.Location = new Point(header.Width - UI.S(16) - bIng.Width, (header.Height - bIng.Height) / 2);
             bIng.Click += delegate { Ingresos(); };
             header.Controls.Add(bIng);
+            btnActualizar = new Btn("", BK.Primary, 230);
+            btnActualizar.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnActualizar.Location = new Point(bIng.Left - UI.S(10) - btnActualizar.Width, bIng.Top);
+            btnActualizar.Visible = false;
+            btnActualizar.Click += delegate
+            {
+                if (actualizada) Program.Reiniciar(this); else Process.Start(Updater.Repo);
+            };
+            header.Controls.Add(btnActualizar); btnActualizar.BringToFront();
 
             Controls.Add(contenido); Controls.Add(tabBar); Controls.Add(resumen); Controls.Add(header);
 
@@ -1112,6 +1125,34 @@ namespace ControlGastos
 
             Recargar();
             SelTab(0);
+        }
+
+        // ---- actualización: al abrir y cada hora mientras siga abierta
+
+        Btn btnActualizar; bool actualizada; System.Windows.Forms.Timer relojAct;
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            if (!Updater.Activo) return;
+            Updater.Buscar(AvisoVersion);
+            relojAct = new System.Windows.Forms.Timer(); relojAct.Interval = 3600 * 1000;
+            relojAct.Tick += delegate { Updater.Buscar(AvisoVersion); };
+            relojAct.Start();
+        }
+
+        void AvisoVersion(int version, bool instalada)
+        {
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    actualizada = instalada;
+                    btnActualizar.Text = instalada ? "Reiniciar para usar la V" + version : "Descargar la V" + version;
+                    btnActualizar.Visible = true;
+                });
+            }
+            catch (InvalidOperationException) { }   // la ventana ya se cerró
         }
 
         // ---- construcción
@@ -1485,8 +1526,121 @@ namespace ControlGastos
         }
     }
 
+    // ------------------------------------------------------------------ Actualización automática
+
+    // Lee version.txt del repositorio, descarga el .exe nuevo, comprueba su SHA-256 y lo pone en lugar
+    // del actual (Windows permite renombrar un .exe en uso). La versión nueva entra al volver a abrir.
+    static class Updater
+    {
+        public const string Repo = "https://github.com/brandon2136gcgc/Control_Gastos";
+        public static string Origen = "https://raw.githubusercontent.com/brandon2136gcgc/Control_Gastos/main/";
+        public static bool Activo;
+        static int ocupado, instalada;
+
+        static string Exe { get { return Application.ExecutablePath; } }
+        public static int VersionLocal { get { return new Version(Application.ProductVersion).Major; } }
+
+        // aviso(version, instalada): instalada = false si hay versión nueva pero no se pudo aplicar
+        public static void Buscar(Action<int, bool> aviso)
+        {
+            if (!Activo || Interlocked.Exchange(ref ocupado, 1) == 1) return;
+            Thread t = new Thread(delegate()
+            {
+                int nueva = 0;
+                try
+                {
+                    LimpiarViejos();
+                    ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2
+                    string info = Encoding.UTF8.GetString(Bajar("version.txt"));
+                    Match v = Regex.Match(info, @"(?m)^version=(\d{1,6})\s*$");
+                    Match f = Regex.Match(info, @"(?m)^file=(versiones/ControlGastos-V\d+\.exe)\s*$");
+                    Match h = Regex.Match(info, @"(?m)^sha256=([0-9A-Fa-f]{64})\s*$");
+                    if (!v.Success || !f.Success || !h.Success) throw new InvalidDataException("version.txt no es válido.");
+                    int remota = int.Parse(v.Groups[1].Value);
+                    if (remota <= Math.Max(VersionLocal, instalada)) { Log("Al día (V" + remota + ")."); return; }
+                    nueva = remota;
+                    byte[] exe = Bajar(f.Groups[1].Value);
+                    string hash;
+                    using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(exe)).Replace("-", "");
+                    if (!string.Equals(hash, h.Groups[1].Value, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("La descarga no coincide con la huella publicada.");
+                    Reemplazar(exe);
+                    instalada = nueva;
+                    Log("Instalada V" + nueva + " (antes V" + VersionLocal + ").");
+                    aviso(nueva, true);
+                }
+                catch (Exception ex)
+                {
+                    Log("Error: " + ex.Message);
+                    // sin internet no se molesta; si ya se sabe que hay versión nueva, se ofrece bajarla a mano
+                    if (nueva > 0) aviso(nueva, false);
+                }
+                finally { Interlocked.Exchange(ref ocupado, 0); }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        static byte[] Bajar(string ruta)
+        {
+            using (WebClient w = new WebClient())
+            {
+                if (w.Proxy != null) w.Proxy.Credentials = CredentialCache.DefaultCredentials;
+                return w.DownloadData(Origen + ruta);
+            }
+        }
+
+        static void Reemplazar(byte[] datos)
+        {
+            string nuevo = Exe + ".nuevo", viejo = Exe + ".old" + DateTime.Now.Ticks;
+            File.WriteAllBytes(nuevo, datos);
+            File.Move(Exe, viejo);
+            try { File.Move(nuevo, Exe); }
+            catch
+            {
+                File.Move(viejo, Exe);
+                throw;
+            }
+        }
+
+        static void LimpiarViejos()
+        {
+            // tras reiniciar, el .exe anterior sigue bloqueado hasta que su proceso termina: se reintenta
+            for (int i = 0; i < 5; i++)
+            {
+                bool quedan = false;
+                foreach (string f in Directory.GetFiles(Path.GetDirectoryName(Exe), Path.GetFileName(Exe) + ".*"))
+                    if (Regex.IsMatch(f, @"\.exe\.(old\d+|nuevo)$", RegexOptions.IgnoreCase))
+                        try { File.Delete(f); } catch { quedan = true; }
+                if (!quedan) return;
+                Thread.Sleep(1000);
+            }
+        }
+
+        static void Log(string s)
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(Store.Ruta), "actualizacion.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + s + "\r\n", Encoding.UTF8);
+            }
+            catch { }
+        }
+    }
+
     static class Program
     {
+        public static string[] Args = new string[0];
+
+        // Abre la versión recién instalada; la nueva espera a que esta ventana termine de cerrarse.
+        public static void Reiniciar(Form f)
+        {
+            StringBuilder sb = new StringBuilder("/reinicio");
+            foreach (string a in Args) if (a != "/reinicio") sb.Append(" \"" + a + "\"");
+            Process.Start(Application.ExecutablePath, sb.ToString());
+            f.Close();
+        }
+
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
         [STAThread]
@@ -1497,6 +1651,8 @@ namespace ControlGastos
             Application.SetCompatibleTextRenderingDefault(false);
             using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) UI.K = g.DpiX / 96f;
 
+            Args = args;
+            bool reinicio = false, origen = false;
             string captura = null, dlg = null; int tab = 0;
             for (int i = 0; i < args.Length; i++)
             {
@@ -1506,11 +1662,19 @@ namespace ControlGastos
                 else if (a == "/captura" && i + 1 < args.Length) captura = args[++i];
                 else if (a == "/tab" && i + 1 < args.Length) tab = int.Parse(args[++i]);
                 else if (a == "/dlg" && i + 1 < args.Length) dlg = args[++i];
+                else if (a == "/origen" && i + 1 < args.Length) { Updater.Origen = args[++i]; origen = true; }
+                else if (a == "/reinicio") reinicio = true;
             }
+            // con datos de prueba no se actualiza, salvo que se indique el origen
+            Updater.Activo = captura == null && (Store.Ruta == null || origen);
 
             bool unica = true;
             Mutex m = null;
             if (captura == null && Store.Ruta == null) m = new Mutex(true, "ControlGastos_UnaSolaVentana", out unica);
+            if (!unica && reinicio)
+            {
+                try { unica = m.WaitOne(15000); } catch (AbandonedMutexException) { unica = true; }
+            }
             if (!unica)
             {
                 MessageBox.Show("Control de gastos ya está abierto.", "Control de gastos", MessageBoxButtons.OK, MessageBoxIcon.Information);
