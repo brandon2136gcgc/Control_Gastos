@@ -1,0 +1,11 @@
+# Solo se publican el código y los ejecutables de la carpeta versiones.
+# Los datos personales viven en Documentos\ControlGastos y nunca van aquí.
+*
+!.gitignore
+!README.md
+!ControlGastos.cs
+!ControlGastos.ico
+!Compilar.ps1
+!Publicar.ps1
+!versiones/
+!versiones/ControlGastos-V*.exe
