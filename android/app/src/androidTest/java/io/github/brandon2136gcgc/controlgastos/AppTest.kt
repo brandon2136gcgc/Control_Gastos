@@ -120,6 +120,7 @@ class AppTest {
         tocar("☐  Ya pagué"); esperar("el check vuelve") { gh.datos().abonos.size == base + 1 }
         tocar("Total mes"); ver("TOTAL A PAGAR"); ver("GASTOS FIJOS"); foto("4d-total-mes")
         tocar("Quincena 15"); Thread.sleep(400); assertTrue("solo la del 15", dev.findObject(By.textStartsWith("TOTAL A PAGAR EN EL MES")) == null); foto("4e-total-15"); tocar("Todo el mes")
+        dev.findObject(By.textStartsWith("Gastos fijos"))!!.click(); Thread.sleep(400)   // la fila de pestañas se desplaza: se vuelve de una en una
         dev.findObject(By.textStartsWith("Deudas activas"))!!.click(); Thread.sleep(400)
 
         // un cambio del PC aparece en el celular
