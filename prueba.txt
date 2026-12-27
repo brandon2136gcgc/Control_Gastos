@@ -1,0 +1,8 @@
+
+io.github.brandon2136gcgc.controlgastos.AppTest:.
+
+Time: 41.14
+
+OK (1 test)
+
+
