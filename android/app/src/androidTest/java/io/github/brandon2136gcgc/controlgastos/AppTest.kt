@@ -101,6 +101,11 @@ class AppTest {
         esperar("llegan los datos del PC") { Store.d.canon() == antes.canon() }
         ver("Bicicleta"); foto("3-sincronizado")
 
+        // filtro por quincena
+        ver("QUINCENA 15 ·"); tocar("Quincena 15"); ver("Deudas activas (1)"); assertTrue("Mateo es del 30", dev.findObject(By.text("Prestamo a Mateo")) == null); foto("3a-quincena-15")
+        tocar("Quincena 30"); ver("Prestamo a Mateo"); ver("Deudas activas (2)"); foto("3b-quincena-30")
+        tocar("Todo el mes")
+
         // un abono desde el celular llega al repositorio
         tocar("Abonar"); foto("4-abono"); tocar("Guardar abono")
         esperar("el abono llega a GitHub") { gh.datos().abonos.size == antes.abonos.size + 1 }

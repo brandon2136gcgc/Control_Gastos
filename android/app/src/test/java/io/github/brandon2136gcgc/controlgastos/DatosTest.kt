@@ -29,6 +29,24 @@ class DatosTest {
         assertEquals(600000L, d.saldo(c))
     }
 
+    @Test fun quincenas() {
+        val d = Datos()
+        fun c(q15: Long, q30: Long, v: String = "", i: Long = 1000) = Concepto(id = d.conceptos.size + 1, esDeuda = true, inicial = i, q15 = q15, q30 = q30, vence = v).also { d.conceptos.add(it) }
+        val hoy = "2026-12-27"
+        assertEquals(listOf(1, 2, 3, 0), listOf(c(5, 0), c(0, 5), c(5, 5), c(0, 0)).map { d.quincenas(it, hoy) })
+        assertEquals(listOf(1, 2, 1, 2), listOf("2027-01-15", "2027-01-16", "2027-03-01", "2026-12-10").map { d.quincenas(c(0, 0, it), hoy) })
+        val pag = c(0, 0, "2026-12-10"); d.abonos.add(Abono(id = 99, conceptoId = pag.id, valor = 1000))
+        assertEquals(1, d.quincenas(pag, hoy))
+        val dos = d.conceptos[2]; val solo15 = d.conceptos[0]
+        fun a(t: String, f: String = "") = Abono(tipo = t, fecha = f)
+        assertEquals(2, d.quincenaAbono(a("Cuota quincena 30", "2026-12-01"), solo15, hoy))
+        assertEquals(1, d.quincenaAbono(a("Otro valor", "2026-12-20"), solo15, hoy))
+        assertEquals(2, d.quincenaAbono(a("Otro valor", "2026-12-20"), dos, hoy))
+        assertEquals(1, d.quincenaAbono(a("Otro valor", "2026-12-15"), null, hoy))
+        assertEquals(3, d.quincenaAbono(a("Pago total"), dos, hoy))
+        assertEquals(0, d.quincenaAbono(a("Pago total"), null, hoy))
+    }
+
     @Test fun formatos() {
         assertEquals("$ 1.000.000", Fmt.money(1000000))
         assertEquals("-$ 415.800", Fmt.money(-415800))

@@ -80,6 +80,23 @@ class Datos {
         return if (v.substring(8).toInt() <= 15) Pair(saldo(c), 0L) else Pair(0L, saldo(c))
     }
 
+    /** A qué quincena pertenece: 1 = la del 15, 2 = la del 30, 3 = a las dos, 0 = sin cuota definida.
+     *  Un pago único va en la de su fecha; si ya venció, en la actual hasta que se pague. */
+    fun quincenas(c: Concepto, hoy: String): Int {
+        if (!c.unico) return (if (c.q15 > 0) 1 else 0) or (if (c.q30 > 0) 2 else 0)
+        val v = if (c.vence < hoy && !pagada(c)) hoy else c.vence
+        return if (v.substring(8).toInt() <= 15) 1 else 2
+    }
+
+    /** Un abono va en la quincena de su cuota; si no la dice, en la de su deuda; si esa no tiene una sola, en la de su fecha. */
+    fun quincenaAbono(a: Abono, c: Concepto?, hoy: String): Int {
+        if (a.tipo == "Cuota quincena 15") return 1
+        if (a.tipo == "Cuota quincena 30") return 2
+        val q = if (c == null) 0 else quincenas(c, hoy)
+        if (q == 1 || q == 2 || a.fecha.length != 10) return q
+        return if (a.fecha.substring(8).toInt() <= 15) 1 else 2
+    }
+
     companion object {
         const val FORMATO = 2
         val POR_FECHA: Comparator<Abono> = compareByDescending<Abono> { it.fecha }.thenByDescending { it.alta }
