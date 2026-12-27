@@ -21,6 +21,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Dice en segundos si el secreto llega, sin esperar a las pruebas
+  secreto:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - name: El secreto existe
+        if: env.ANDROID_KEYSTORE_PASSWORD != ''
+        run: echo "Se podra firmar el APK."
+      - name: El secreto falta
+        if: env.ANDROID_KEYSTORE_PASSWORD == ''
+        run: echo "::warning::Falta el secreto ANDROID_KEYSTORE_PASSWORD."
+
   probar:
     runs-on: ubuntu-latest
     timeout-minutes: 25
