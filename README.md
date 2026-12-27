@@ -26,6 +26,7 @@ Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Docume
 
 ### V7
 - La app de Android muestra su número de versión en el encabezado.
+- La app de Android busca una versión nueva cada vez que se abre, no solo una vez por hora.
 
 ### V6
 - Si el día 15 o 30 cae en fin de semana o festivo de Colombia, el rojo y el verde usan el día hábil anterior.

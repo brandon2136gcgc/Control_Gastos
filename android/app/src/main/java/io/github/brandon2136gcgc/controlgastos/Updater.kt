@@ -16,7 +16,8 @@ import java.security.MessageDigest
  *  Android solo lo acepta firmado con la misma llave. La primera vez pide confirmación. */
 object Updater {
     private const val BASE = "https://raw.githubusercontent.com/brandon2136gcgc/Control_Gastos/main/"
-    private var ultima = 0L
+    @Volatile var ultima = 0L
+    @Volatile private var ocupado = false
     @Volatile var nota = ""
         private set
     var alCambiar: (() -> Unit)? = null
@@ -27,10 +28,11 @@ object Updater {
         principal.post { alCambiar?.invoke() }
     }
 
+    /** Cada vez que se abre la app, salvo que haya buscado hace menos de un minuto. */
     fun buscar(ctx: Context) {
         val ahora = System.currentTimeMillis()
-        if (BuildConfig.DEBUG || ahora - ultima < 3600000L) return
-        ultima = ahora
+        if (BuildConfig.DEBUG || ocupado || ahora - ultima < 60000L) return
+        ultima = ahora; ocupado = true
         Thread {
             try {
                 val t = String(bajar("versiones/android.txt"), Charsets.UTF_8)
@@ -46,6 +48,8 @@ object Updater {
             } catch (e: Exception) {
                 poner("")
                 ultima = 0L   // se reintenta al volver a abrir
+            } finally {
+                ocupado = false
             }
         }.start()
     }
@@ -87,7 +91,7 @@ class UpdateReceiver : BroadcastReceiver() {
                 try { ctx.startActivity(c.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (e: Exception) { }
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.poner("")
-            else -> Updater.poner("No se instaló la V$v. Se volverá a intentar al abrir la app.")
+            else -> { Updater.ultima = System.currentTimeMillis(); Updater.poner("No se instaló la V$v. Se volverá a intentar al abrir la app.") }   // sin volver a preguntar enseguida
         }
     }
 }
