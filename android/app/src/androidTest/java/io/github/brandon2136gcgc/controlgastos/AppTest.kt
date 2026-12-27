@@ -110,6 +110,16 @@ class AppTest {
         tocar("Abonar"); foto("4-abono"); tocar("Guardar abono")
         esperar("el abono llega a GitHub") { gh.datos().abonos.size == antes.abonos.size + 1 }
 
+        ver("✓ Pagada"); foto("4a-abonada")
+
+        // check de un gasto fijo: rojo, verde, otra vez rojo y verde
+        val base = gh.datos().abonos.size
+        dev.findObject(By.textStartsWith("Gastos fijos"))!!.click(); ver("Pendiente desde"); foto("4b-fijo-rojo")
+        tocar("☐  Ya pagué"); ver("✓  Pagado"); esperar("el check llega a GitHub") { gh.datos().abonos.size == base + 1 }; foto("4c-fijo-verde")
+        tocar("✓  Pagado"); esperar("quitar el check llega a GitHub") { gh.datos().abonos.size == base }
+        tocar("☐  Ya pagué"); esperar("el check vuelve") { gh.datos().abonos.size == base + 1 }
+        dev.findObject(By.textStartsWith("Deudas activas"))!!.click(); Thread.sleep(400)
+
         // un cambio del PC aparece en el celular
         val pc = gh.datos()
         pc.conceptos.add(Concepto(id = 1999999, nombre = "Agregada en el PC", esDeuda = true, inicial = 80000, q15 = 20000, creada = "2026-12-27", alta = 5000000000000, mod = 5000000000000))

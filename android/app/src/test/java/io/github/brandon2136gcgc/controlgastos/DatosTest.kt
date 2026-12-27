@@ -29,6 +29,20 @@ class DatosTest {
         assertEquals(600000L, d.saldo(c))
     }
 
+    /** estados.txt lo genera el .exe: datos y, en la línea siguiente, el estado de cada concepto en cada fecha. */
+    @Test fun rojoYVerdeIgualQueWindows() {
+        val l = javaClass.classLoader!!.getResource("estados.txt")!!.readText(Charsets.UTF_8).trimEnd().split("\n")
+        assertEquals(80, l.size)
+        for (i in l.indices step 2) {
+            val d = Datos.deTexto(l[i])
+            for (r in l[i + 1].split(";")) {
+                val (id, q, hoy) = r.split(",")
+                val p = d.pago(d.conceptos.first { it.id == id.toInt() }, q.toInt(), hoy)
+                assertEquals("caso ${i / 2}", r, "$id,$q,$hoy,${p.estado},${if (p.estado == 0) "" else p.vence},${p.pagos.map { it.id }.sorted().joinToString("+")}")
+            }
+        }
+    }
+
     @Test fun quincenas() {
         val d = Datos()
         fun c(q15: Long, q30: Long, v: String = "", i: Long = 1000) = Concepto(id = d.conceptos.size + 1, esDeuda = true, inicial = i, q15 = q15, q30 = q30, vence = v).also { d.conceptos.add(it) }

@@ -57,6 +57,7 @@ class MainActivity : Activity() {
     private var tab = 0
     private var filtro = 0
     private var quincena = 0          // 0 todo el mes, 1 la del 15, 2 la del 30
+    private var dia = ""              // si cambia el día con la app abierta, se vuelve a pintar
     private var abierta = 0           // deuda pagada con sus abonos a la vista
 
     // ------------------------------------------------------------ piezas
@@ -95,6 +96,25 @@ class MainActivity : Activity() {
 
     private fun lp(w: Int = LLENO, h: Int = JUSTO, peso: Float = 0f, arriba: Int = 0, izq: Int = 0) =
         LinearLayout.LayoutParams(if (peso > 0) 0 else w, h, peso).apply { topMargin = dp(arriba); leftMargin = dp(izq) }
+
+    /** Tarjeta roja si toca pagar, verde si ya se pagó. */
+    private fun tarjetaPago(p: EstadoPago) = tarjeta().apply {
+        if (p.estado == 1) background = forma(Color.rgb(254, 240, 240), ROJO, 10, 2)
+        if (p.estado == 2) background = forma(Color.rgb(235, 250, 240), VERDE, 10, 2)
+    }
+
+    private fun avisoPago(p: EstadoPago, deuda: Boolean): TextView? = if (p.estado == 0) null else texto(
+        if (p.estado == 2) (if (deuda) "✓ Pagada" else "✓ Pagado") + " · quincena del " + Fmt.fecha(p.vence).take(5)
+        else if (p.vence == Fmt.hoy()) "Toca pagar hoy" else "Pendiente desde el " + Fmt.fecha(p.vence), 13f, if (p.estado == 1) ROJO else VERDE, true)
+
+    /** Check de un gasto fijo: registra el pago de esa quincena, o lo quita si ya estaba. */
+    private fun marcarPago(id: Int, q: Int) = guardar { d ->
+        val c = d.conceptos.firstOrNull { it.id == id } ?: return@guardar
+        val p = d.pago(c, q, Fmt.hoy())
+        val t = System.currentTimeMillis()
+        if (p.estado == 2) p.pagos.forEach { Store.borrarAbono(d, it.id) }
+        else d.abonos.add(Abono(Store.nuevoId(d), id, Fmt.hoy(), if (q == 1) c.q15 else c.q30, "Cuota quincena " + (if (q == 1) "15" else "30"), "", t, t))
+    }
 
     private fun tarjeta() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -181,6 +201,7 @@ class MainActivity : Activity() {
     }
 
     private fun pintarSync() {
+        if (dia != Fmt.hoy()) return pintar()
         btnSync.text = when {
             Sync.token == null -> "Sincronizar"
             Sync.estado == Sync.Estado.AL_DIA -> "Sincronizado"
@@ -198,7 +219,7 @@ class MainActivity : Activity() {
 
     private fun enFiltro(d: Datos, c: Concepto) = quincena == 0 || (d.quincenas(c, Fmt.hoy()) and quincena) != 0
 
-    private fun enFiltro(d: Datos, a: Abono, c: Concepto?) = quincena == 0 || (d.quincenaAbono(a, c, Fmt.hoy()) and quincena) != 0
+    private fun enFiltro(d: Datos, a: Abono, c: Concepto?) = (c == null || c.esDeuda) && (quincena == 0 || (d.quincenaAbono(a, c, Fmt.hoy()) and quincena) != 0)   // los checks de gastos fijos no son abonos a deudas
 
     private fun abonosVisibles(d: Datos): List<Abono> {
         val porId = d.conceptos.associateBy { it.id }
@@ -220,6 +241,7 @@ class MainActivity : Activity() {
     }
 
     private fun pintar() {
+        dia = Fmt.hoy()
         val d = Store.d
         val y = scroll.scrollY
         val hoy = Calendar.getInstance()
@@ -240,7 +262,7 @@ class MainActivity : Activity() {
             1 -> {
                 val l = d.fijos().filter { enFiltro(d, it) }
                 if (l.isEmpty()) vacio("No tienes gastos fijos${deQuincena()}.\nUsa \"+ Añadir gasto fijo\" para registrar uno.")
-                secciones(d, l) { c, _ -> tarjetaFijo(c) }
+                secciones(d, l) { c, q -> tarjetaFijo(d, c, q) }
             }
             2 -> {
                 val l = d.deudasPagadas().filter { enFiltro(d, it) }
@@ -317,7 +339,9 @@ class MainActivity : Activity() {
 
     private fun tarjetaDeuda(d: Datos, c: Concepto, q: Int): View {
         val ab = d.abonado(c); val saldo = d.saldo(c); val mes = c.q15 + c.q30
-        val t = tarjeta()
+        val pago = d.pago(c, q, Fmt.hoy())
+        val t = tarjetaPago(pago)
+        avisoPago(pago, true)?.let { t.addView(it, lp()) }
         t.addView(fila().apply {
             addView(texto(c.nombre, 17f, TINTA, true), lp(peso = 1f))
             addView(columna(texto("Saldo pendiente", 11f, GRIS).apply { gravity = Gravity.END }, texto(Fmt.money(saldo), 18f, TINTA, true).apply { gravity = Gravity.END }), lp(JUSTO, izq = 8))
@@ -349,13 +373,19 @@ class MainActivity : Activity() {
         return t
     }
 
-    private fun tarjetaFijo(c: Concepto): View {
-        val t = tarjeta()
+    private fun tarjetaFijo(d: Datos, c: Concepto, q: Int): View {
+        val pago = d.pago(c, q, Fmt.hoy())
+        val t = tarjetaPago(pago)
+        avisoPago(pago, false)?.let { t.addView(it, lp()) }
         t.addView(fila().apply {
             addView(columna(texto(c.nombre, 17f, TINTA, true), texto("Quincena 15: ${Fmt.money(c.q15)}\nQuincena 30: ${Fmt.money(c.q30)}", 13f, GRIS)), lp(peso = 1f))
             addView(columna(texto("Total al mes", 11f, GRIS).apply { gravity = Gravity.END }, texto(Fmt.money(c.q15 + c.q30), 17f, TINTA, true).apply { gravity = Gravity.END }), lp(JUSTO, izq = 8))
-            addView(boton("Editar") { dialogoConcepto(c.id, false) }, lp(JUSTO, izq = 10))
         })
+        t.addView(fila().apply {
+            val si = pago.estado == 2
+            addView(boton(if (si) "✓  Pagado" else "☐  Ya pagué", si) { marcarPago(c.id, q) }.apply { if (si) background = forma(VERDE, VERDE, 8) }, lp(peso = 1f))
+            addView(boton("Editar") { dialogoConcepto(c.id, false) }, lp(JUSTO, izq = 8))
+        }, lp(arriba = 10))
         return t
     }
 
@@ -655,6 +685,8 @@ class MainActivity : Activity() {
                             val t = System.currentTimeMillis()
                             val c = if (ex == null) Concepto(id = Store.nuevoId(d), esDeuda = esDeuda, creada = Fmt.hoy(), alta = t).also { d.conceptos.add(it); nuevo = it.id }
                                 else d.conceptos.first { it.id == id }
+                            // una cuota recién puesta empieza a contar desde hoy
+                            if (ex != null && !unico && (c.q15 == 0L && dinero(q15) > 0 || c.q30 == 0L && dinero(q30) > 0)) c.creada = Fmt.hoy()
                             c.nombre = n
                             c.inicial = if (esDeuda) dinero(total) else 0
                             c.q15 = if (unico) 0 else dinero(q15)
@@ -673,7 +705,7 @@ class MainActivity : Activity() {
             }, lp(arriba = 16))
             if (ex != null) v.addView(boton("Eliminar", color = ROJO) {
                 val n = Store.d.abonosDe(ex).size
-                confirmar("Eliminar", "¿Eliminar \"${ex.nombre}\"?" + (if (n > 0) "\n\nTambién se borrarán sus $n abonos (${Fmt.money(abonado)})." else "") +
+                confirmar("Eliminar", "¿Eliminar \"${ex.nombre}\"?" + (if (n > 0 && ex.esDeuda) "\n\nTambién se borrarán sus $n abonos (${Fmt.money(abonado)})." else "") +
                     "\n\nSe borra en todos tus equipos y no se puede deshacer.", "Eliminar") { if (guardar { Store.borrarConcepto(it, ex.id) }) dlg.dismiss() }
             }, lp(arriba = 8))
             tipo(esDeuda, unico)

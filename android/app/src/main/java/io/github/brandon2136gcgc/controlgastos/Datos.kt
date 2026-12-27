@@ -25,6 +25,9 @@ data class Abono(
     fun clave() = listOf("A", id, conceptoId, fecha, valor, tipo, nota, alta, mod).joinToString(SEP)
 }
 
+/** Cómo va el pago de una quincena: 0 todavía no toca, 1 toca pagar (rojo), 2 pagada (verde). */
+class EstadoPago(val estado: Int, val vence: String = "", val pagos: List<Abono> = emptyList())
+
 const val SEP = "\u001f"
 
 class Datos {
@@ -86,6 +89,41 @@ class Datos {
         if (!c.unico) return (if (c.q15 > 0) 1 else 0) or (if (c.q30 > 0) 2 else 0)
         val v = if (c.vence < hoy && !pagada(c)) hoy else c.vence
         return if (v.substring(8).toInt() <= 15) 1 else 2
+    }
+
+    /** Día de pago de la quincena en ese mes (yyyy-MM): el 15, o el 30 (en febrero, el último día). */
+    private fun diaPago(q: Int, mes: String): String {
+        val a = mes.substring(0, 4).toInt()
+        val feb = if (a % 4 == 0 && (a % 100 != 0 || a % 400 == 0)) "29" else "28"
+        return mes + "-" + (if (q == 1) "15" else if (mes.substring(5) == "02") feb else "30")
+    }
+
+    private fun mesAntes(mes: String): String {
+        val a = mes.substring(0, 4).toInt(); val m = mes.substring(5, 7).toInt()
+        return if (m == 1) "%04d-12".format(java.util.Locale.US, a - 1) else "%04d-%02d".format(java.util.Locale.US, a, m - 1)
+    }
+
+    /** Al llegar el día 15 o 30 sin pago queda en rojo, aunque cambie el mes, hasta que se registre uno. Pagada queda
+     *  en verde hasta que termine el mes. Un pago hecho antes del día cubre la del mes anterior si quedó debiendo; si no,
+     *  es un pago adelantado. Mismas reglas que Store.Pago en Windows (estados.txt lo comprueba). */
+    fun pago(c: Concepto, q: Int, hoy: String): EstadoPago {
+        if (c.unico) return EstadoPago(if (pagada(c)) 2 else if (hoy >= c.vence) 1 else 0, c.vence)
+        if (q != 1 && q != 2) return EstadoPago(0)
+        val pagos = HashMap<String, MutableList<Abono>>()
+        abonos.filter { it.conceptoId == c.id && it.fecha.length == 10 && (quincenaAbono(it, c, hoy) and q) != 0 }
+            .sortedWith(compareBy<Abono> { it.fecha }.thenBy { it.alta }.thenBy { it.id })
+            .forEach {
+                var dia = diaPago(q, it.fecha.take(7))
+                val previo = diaPago(q, mesAntes(it.fecha.take(7)))
+                if (it.fecha < dia && previo >= c.creada && previo !in pagos) dia = previo
+                pagos.getOrPut(dia) { ArrayList() }.add(it)
+            }
+        val este = diaPago(q, hoy.take(7)); val ant = diaPago(q, mesAntes(hoy.take(7)))
+        pagos[este]?.let { return EstadoPago(2, este, it) }
+        if (hoy >= este) return EstadoPago(if (este >= c.creada) 1 else 0, este)
+        val p = pagos[ant]
+        if (p != null) return if (p.any { it.fecha.take(7) == hoy.take(7) }) EstadoPago(2, ant, p) else EstadoPago(0, este)
+        return if (ant >= c.creada) EstadoPago(1, ant) else EstadoPago(0, este)
     }
 
     /** Un abono va en la quincena de su cuota; si no la dice, en la de su deuda; si esa no tiene una sola, en la de su fecha. */
