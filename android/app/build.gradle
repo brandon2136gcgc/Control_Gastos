@@ -17,8 +17,8 @@ android {
         minSdk 24
         targetSdk 34
         // NO cambiar a mano: Publicar.ps1 pone aquí la misma versión que la app de Windows
-        versionCode 7
-        versionName '7'
+        versionCode 8
+        versionName '8'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
