@@ -1,3 +1,3 @@
-version=5
-file=versiones/ControlGastos-V5.apk
-sha256=556c0c0dbaa47a894e5cf32dc488c99d2c20ca54970f5d5bad9506e4e40ed569
+version=6
+file=versiones/ControlGastos-V6.apk
+sha256=4bd3dd2103c95f9f7bc60ca26f1ba2b387c22ce7ad0c1f4b7e91a329021d3c93
