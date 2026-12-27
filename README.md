@@ -24,6 +24,9 @@ Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Docume
 
 ## Versiones
 
+### V8
+- La fecha de pago de cada quincena incluye el mes.
+
 ### V7
 - La app de Android muestra su número de versión en el encabezado.
 - La app de Android busca una versión nueva cada vez que se abre, no solo una vez por hora.

@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("7.0")]
+[assembly: AssemblyFileVersion("8.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
@@ -1679,7 +1679,7 @@ namespace ControlGastos
                 long a, b; Store.PagoDelMes(c, DateTime.Now, out a, out b);
                 total += q == 1 ? a : b;
             }
-            return "QUINCENA " + (q == 1 ? "15" : "30") + "   ·   " + UI.Money(total) + " este mes   ·   se paga el " + Store.DiaPago(q, DateTime.Now).ToString("dddd d", UI.Es);
+            return "QUINCENA " + (q == 1 ? "15" : "30") + "   ·   " + UI.Money(total) + " este mes   ·   se paga el " + Store.DiaPago(q, DateTime.Now).ToString("dddd dd'/'MM", UI.Es);
         }
 
         void LlenarDetalle()

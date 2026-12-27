@@ -235,7 +235,7 @@ class MainActivity : Activity() {
             val g = l.filter { val m = d.quincenas(it, Fmt.hoy()); if (q == 0) m == 0 else (m and q) != 0 }
             if (g.isEmpty()) continue
             val total = g.sumOf { val (a, b) = d.pagoDelMes(it, Fmt.hoy()); if (q == 1) a else b }
-            cuerpo.addView(texto(if (q == 0) "SIN QUINCENA · ponle una cuota con Editar" else "QUINCENA ${if (q == 1) "15" else "30"} · ${Fmt.money(total)} este mes · se paga el ${Fmt.diaSemana(d.diaPago(q, Fmt.hoy().take(7)))}", 13f, if (q == 0) GRIS else AZUL, true), lp(arriba = 16))
+            cuerpo.addView(texto(if (q == 0) "SIN QUINCENA · ponle una cuota con Editar" else "QUINCENA ${if (q == 1) "15" else "30"} · ${Fmt.money(total)} este mes\nSe paga el ${Fmt.diaSemana(d.diaPago(q, Fmt.hoy().take(7)))}", 13f, if (q == 0) GRIS else AZUL, true), lp(arriba = 16))
             g.forEach { cuerpo.addView(tarjeta(it, q), lp(arriba = 8)) }
         }
     }

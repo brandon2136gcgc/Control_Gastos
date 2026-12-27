@@ -243,8 +243,8 @@ object Fmt {
 
     fun mes(iso: String): String = SimpleDateFormat("MMMM 'de' yyyy", Locale("es", "CO")).format(cal(iso).time)
 
-    /** "viernes 29" */
-    fun diaSemana(iso: String): String = SimpleDateFormat("EEEE d", Locale("es", "CO")).format(cal(iso).time)
+    /** "viernes 29/01" */
+    fun diaSemana(iso: String): String = SimpleDateFormat("EEEE dd/MM", Locale("es", "CO")).format(cal(iso).time)
 
     fun diasPara(iso: String): Int = Math.round((cal(iso).timeInMillis - cal(hoy()).timeInMillis) / 86400000.0).toInt()
 

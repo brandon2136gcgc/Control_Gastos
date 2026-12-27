@@ -48,7 +48,7 @@ class DatosTest {
         val l = javaClass.classLoader!!.getResource("dias.txt")!!.readText(Charsets.UTF_8).trimEnd().split("\n")
         assertEquals(840, l.size)
         for (x in l) { val (mes, q, dia) = x.split(","); assertEquals("$mes quincena $q", dia, Datos().diaPago(q.toInt(), mes)) }
-        assertEquals("viernes 29", Fmt.diaSemana("2027-01-29"))
+        assertEquals("viernes 29/01", Fmt.diaSemana("2027-01-29"))
     }
 
     @Test fun quincenas() {
