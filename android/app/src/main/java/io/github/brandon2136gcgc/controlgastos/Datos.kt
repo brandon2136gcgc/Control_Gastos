@@ -28,6 +28,9 @@ data class Abono(
 /** Cómo va el pago de una quincena: 0 todavía no toca, 1 toca pagar (rojo), 2 pagada (verde). */
 class EstadoPago(val estado: Int, val vence: String = "", val pagos: List<Abono> = emptyList())
 
+/** Una línea de "Total mes": lo que hay que pagar de un concepto en una quincena de este mes. */
+class PagoMes(val c: Concepto, val valor: Long, val estado: Int)
+
 const val SEP = "\u001f"
 
 class Datos {
@@ -127,6 +130,15 @@ class Datos {
         val p = pagos[ant]
         if (p != null) return if (p.any { it.fecha.take(7) == hoy.take(7) }) EstadoPago(2, ant, p) else EstadoPago(0, este)
         return if (ant >= c.creada) EstadoPago(1, ant) else EstadoPago(0, este)
+    }
+
+    /** Lo que hay que pagar este mes en esa quincena, deudas y gastos fijos. Suma lo mismo que las tarjetas de arriba. */
+    fun totalMes(q: Int, hoy: String): List<PagoMes> = vigentes().mapNotNull { c ->
+        val (a, b) = pagoDelMes(c, hoy)
+        val v = if (q == 1) a else b
+        val e = pago(c, q, hoy)
+        // no cuenta un pago atrasado del mes anterior
+        if (v <= 0) null else PagoMes(c, v, if (c.unico || e.vence == diaPago(q, hoy.take(7))) e.estado else 0)
     }
 
     /** Un abono va en la quincena de su cuota; si no la dice, en la de su deuda; si esa no tiene una sola, en la de su fecha. */

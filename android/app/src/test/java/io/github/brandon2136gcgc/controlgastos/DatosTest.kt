@@ -69,6 +69,20 @@ class DatosTest {
         assertEquals(0, d.quincenaAbono(a("Pago total"), null, hoy))
     }
 
+    /** Mismo caso que se comprueba en el .exe (total.ps1). */
+    @Test fun totalDelMes() {
+        val d = Datos()
+        fun c(id: Int, deuda: Boolean, a: Long, b: Long, v: String = "", ini: Long = 1000) = d.conceptos.add(Concepto(id, "C$id", deuda, ini, a, b, v, "2026-12-01"))
+        c(1, true, 100, 200); c(2, false, 30, 0); c(3, false, 0, 40); c(4, true, 0, 0, "2027-01-20", 700); c(5, true, 0, 0); c(6, true, 50, 50, "", 10)
+        fun a(id: Int, con: Int, f: String, t: String) = d.abonos.add(Abono(id, con, f, 10, t))
+        a(10, 2, "2027-01-14", "Cuota quincena 15"); a(11, 2, "2027-01-15", "Cuota quincena 15"); a(12, 3, "2027-01-05", "Cuota quincena 30"); a(13, 6, "2026-12-20", "Otro valor")
+        fun r(q: Int, hoy: String) = d.totalMes(q, hoy).joinToString(" ") { "${it.c.id}:${it.valor}:${it.estado}" }
+        assertEquals("1:100:1 2:30:2", r(1, "2027-01-15"))
+        assertEquals("1:200:0 3:40:0 4:700:0", r(2, "2027-01-15"))
+        assertEquals("1:200:1 3:40:1 4:700:1", r(2, "2027-01-29"))
+        assertEquals("1:200:0 3:40:2", r(2, "2026-12-29"))   // el pago del 5 de enero cubre el 30 de diciembre
+    }
+
     @Test fun formatos() {
         assertEquals("$ 1.000.000", Fmt.money(1000000))
         assertEquals("-$ 415.800", Fmt.money(-415800))

@@ -264,7 +264,8 @@ class MainActivity : Activity() {
                 if (l.isEmpty()) vacio("No tienes gastos fijos${deQuincena()}.\nUsa \"+ Añadir gasto fijo\" para registrar uno.")
                 secciones(d, l) { c, q -> tarjetaFijo(d, c, q) }
             }
-            2 -> {
+            2 -> totalMes(d)
+            3 -> {
                 val l = d.deudasPagadas().filter { enFiltro(d, it) }
                 if (l.isEmpty()) vacio(if (quincena == 0) "Aquí aparecerán las deudas cuando termines de pagarlas." else "No hay deudas pagadas${deQuincena()}.")
                 else cuerpo.addView(texto((if (l.size == 1) "1 deuda pagada" else "${l.size} deudas pagadas") + "  ·  total pagado: " + Fmt.money(l.sumOf { d.abonado(it) }), 13f, GRIS), lp(arriba = 12))
@@ -273,6 +274,40 @@ class MainActivity : Activity() {
             else -> listaAbonos(d)
         }
         scroll.post { scroll.scrollTo(0, y) }
+    }
+
+    /** Una tarjeta por quincena con deudas, gastos fijos y el total a pagar; al final, el del mes. */
+    private fun totalMes(d: Datos) {
+        fun linea(a: String, b: String, color: Int, tam: Float = 14f, negrita: Boolean = false) = fila().apply {
+            addView(texto(a, tam, color, negrita), lp(peso = 1f)); addView(texto(b, tam, color, negrita), lp(JUSTO, izq = 8))
+        }
+        fun pie(t: LinearLayout, titulo: String, l: List<PagoMes>) {
+            val total = l.sumOf { it.valor }; val pagado = l.filter { it.estado == 2 }.sumOf { it.valor }
+            t.addView(fila().apply { addView(texto(titulo, 13f, TINTA, true), lp(peso = 1f)); addView(texto(Fmt.money(total), 20f, AZUL, true), lp(JUSTO, izq = 8)) }, lp(arriba = 8))
+            if (total > 0 && pagado == total) t.addView(texto("✓ Todo pagado", 14f, VERDE, true), lp(arriba = 2))
+            else t.addView(fila().apply {
+                addView(texto("Ya pagado: " + Fmt.money(pagado), 13f, if (pagado > 0) VERDE else GRIS), lp(peso = 1f))
+                addView(texto("Falta: " + Fmt.money(total - pagado), 13f, if (l.any { it.estado == 1 }) ROJO else TINTA, true), lp(JUSTO, izq = 8))
+            }, lp(arriba = 2))
+        }
+        val todo = ArrayList<PagoMes>()
+        for (q in 1..2) {
+            if (quincena != 0 && q != quincena) continue
+            val l = d.totalMes(q, Fmt.hoy()); todo.addAll(l)
+            val t = tarjeta()
+            t.addView(texto("Quincena ${if (q == 1) "15" else "30"}", 17f, TINTA, true))
+            t.addView(texto("Se paga el " + Fmt.diaSemana(d.diaPago(q, Fmt.hoy().take(7))), 13f, GRIS))
+            if (l.isEmpty()) t.addView(texto("No hay nada para pagar en esta quincena.", 14f, GRIS), lp(arriba = 8))
+            for ((nombre, g) in listOf("DEUDAS" to l.filter { it.c.esDeuda }, "GASTOS FIJOS" to l.filter { !it.c.esDeuda })) {
+                if (g.isEmpty()) continue
+                t.addView(linea(nombre, Fmt.money(g.sumOf { it.valor }), AZUL, 12f, true), lp(arriba = 12))
+                g.forEach { t.addView(linea((if (it.estado == 2) "✓ " else "") + it.c.nombre, Fmt.money(it.valor), if (it.estado == 2) VERDE else if (it.estado == 1) ROJO else TINTA), lp(arriba = 5)) }
+            }
+            t.addView(View(this).apply { setBackgroundColor(BORDE) }, lp(h = dp(1), arriba = 12))
+            pie(t, "TOTAL A PAGAR", l)
+            cuerpo.addView(t, lp(arriba = 12))
+        }
+        if (quincena == 0) cuerpo.addView(tarjeta().apply { background = forma(SUAVE, AZUL); setPadding(dp(14), dp(4), dp(14), dp(12)); pie(this, "TOTAL A PAGAR EN EL MES", todo) }, lp(arriba = 12))
     }
 
     private fun vacio(t: String) {
@@ -317,7 +352,7 @@ class MainActivity : Activity() {
 
     private fun pestanas(d: Datos) {
         val nombres = listOf("Deudas activas (${d.deudasActivas().count { enFiltro(d, it) }})", "Gastos fijos (${d.fijos().count { enFiltro(d, it) }})",
-            "Deudas pagadas (${d.deudasPagadas().count { enFiltro(d, it) }})", "Abonos (${abonosVisibles(d).size})")
+            "Total mes", "Deudas pagadas (${d.deudasPagadas().count { enFiltro(d, it) }})", "Abonos (${abonosVisibles(d).size})")
         cuerpo.addView(fila().apply {
             listOf("Todo el mes", "Quincena 15", "Quincena 30").forEachIndexed { i, n ->
                 addView(boton(n, i == quincena) { filtrar(i) }.apply { textSize = 13f; setPadding(dp(4), dp(6), dp(4), dp(6)); minHeight = dp(40) }, lp(peso = 1f, izq = if (i == 0) 0 else 8))
@@ -366,7 +401,7 @@ class MainActivity : Activity() {
             addView(boton("Abonar", true) { dialogoAbono(c.id, q) }, lp(peso = 1f))
             addView(boton("Ver abonos") {
                 if (d.abonosDe(c).any { !enFiltro(d, it, c) }) quincena = 0   // que no falte ninguno
-                filtro = c.id; irA(3)
+                filtro = c.id; irA(4)
             }, lp(JUSTO, izq = 8))
             addView(boton("Editar") { dialogoConcepto(c.id, true) }, lp(JUSTO, izq = 8))
         }, lp(arriba = 10))

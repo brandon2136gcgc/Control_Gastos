@@ -24,6 +24,9 @@ Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Docume
 
 ## Versiones
 
+### V9
+- Pestaña "Total mes": lo que hay que pagar en cada quincena, sumando deudas y gastos fijos, y cuánto falta.
+
 ### V8
 - La fecha de pago de cada quincena incluye el mes.
 

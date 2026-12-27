@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("8.0")]
+[assembly: AssemblyFileVersion("9.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
@@ -69,6 +69,12 @@ namespace ControlGastos
     public class EstadoPago
     {
         public int Estado; public DateTime Vence; public List<Abono> Pagos = new List<Abono>();
+    }
+
+    // Una línea de "Total mes": lo que hay que pagar de un concepto en una quincena de este mes
+    public class PagoMes
+    {
+        public Concepto C; public long Valor; public int Estado;   // Estado: como en EstadoPago
     }
 
     static class Store
@@ -328,6 +334,22 @@ namespace ControlGastos
                 r.Estado = 2; r.Vence = ant; r.Pagos = pagos[ant];
             }
             else if (Cuenta(ant, creada)) { r.Estado = 1; r.Vence = ant; }
+            return r;
+        }
+
+        // Lo que hay que pagar este mes en esa quincena, deudas y gastos fijos. Suma lo mismo que las tarjetas de arriba.
+        public static List<PagoMes> TotalMes(int q, DateTime hoy)
+        {
+            List<PagoMes> r = new List<PagoMes>();
+            foreach (Concepto c in Vigentes())
+            {
+                long a, b; PagoDelMes(c, hoy, out a, out b);
+                PagoMes p = new PagoMes(); p.C = c; p.Valor = q == 1 ? a : b;
+                if (p.Valor <= 0) continue;
+                EstadoPago e = Pago(c, q, hoy);
+                p.Estado = EsUnico(c) || e.Vence == DiaPago(q, hoy) ? e.Estado : 0;   // no cuenta un pago atrasado del mes anterior
+                r.Add(p);
+            }
             return r;
         }
 
@@ -714,6 +736,97 @@ namespace ControlGastos
     }
 
     // ------------------------------------------------------------------ Resumen superior
+
+    // Pestaña "Total mes": una tarjeta por quincena con deudas, gastos fijos y el total a pagar.
+    class TotalPanel : Control
+    {
+        int quincena;
+        List<PagoMes>[] datos = { new List<PagoMes>(), new List<PagoMes>() };
+
+        public TotalPanel()
+        {
+            DoubleBuffered = true; ResizeRedraw = true; BackColor = UI.Bg; Dock = DockStyle.Top;
+        }
+
+        public void Mostrar(int q)
+        {
+            quincena = q;
+            for (int i = 0; i < 2; i++) datos[i] = Store.TotalMes(i + 1, DateTime.Now);
+            Height = AltoTarjeta() + UI.S(12) + (q == 0 ? UI.S(80) : 0) + UI.S(8);
+            Invalidate();
+        }
+
+        static int AltoLista(List<PagoMes> l)
+        {
+            int grupos = (l.Any(p => p.C.EsDeuda) ? 1 : 0) + (l.Any(p => !p.C.EsDeuda) ? 1 : 0);
+            return grupos == 0 ? UI.S(34) : grupos * UI.S(34) + l.Count * UI.S(24);
+        }
+
+        int AltoTarjeta()
+        {
+            int a = 0;
+            for (int i = 0; i < 2; i++) if (quincena == 0 || quincena == i + 1) a = Math.Max(a, AltoLista(datos[i]));
+            return UI.S(48) + a + UI.S(84);
+        }
+
+        const TextFormatFlags L = TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter;
+        const TextFormatFlags R = TextFormatFlags.Right | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter;
+
+        static void Linea(Graphics g, Rectangle r, string a, Font fa, Color ca, string b, Font fb, Color cb)
+        {
+            int w = TextRenderer.MeasureText(b, fb).Width + UI.S(6);
+            TextRenderer.DrawText(g, a, fa, new Rectangle(r.X, r.Y, Math.Max(0, r.Width - w), r.Height), ca, L);
+            TextRenderer.DrawText(g, b, fb, r, cb, R);
+        }
+
+        static void Pie(Graphics g, Rectangle r, string titulo, List<PagoMes> l)
+        {
+            long total = l.Sum(p => p.Valor), pagado = l.Where(p => p.Estado == 2).Sum(p => p.Valor);
+            Linea(g, new Rectangle(r.X, r.Y, r.Width, UI.S(32)), titulo, UI.Bold, UI.Ink, UI.Money(total), UI.H1, UI.Accent);
+            Rectangle b = new Rectangle(r.X, r.Y + UI.S(34), r.Width, UI.S(22));
+            if (total > 0 && pagado == total) Linea(g, b, "✓ Todo pagado", UI.Bold, UI.Green, "", UI.Base, UI.Ink);
+            else Linea(g, b, "Ya pagado: " + UI.Money(pagado), UI.Base, pagado > 0 ? UI.Green : UI.Muted, "Falta: " + UI.Money(total - pagado), UI.Bold, l.Any(p => p.Estado == 1) ? UI.Red : UI.Ink);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(UI.Bg);
+            int m = UI.S(16), gap = UI.S(12), pad = UI.S(16), alto = AltoTarjeta(), n = quincena == 0 ? 2 : 1;
+            int w = (Width - 2 * m - (n - 1) * gap) / n, x = m;
+            for (int i = 0; i < 2; i++)
+            {
+                if (quincena != 0 && quincena != i + 1) continue;
+                Rectangle r = new Rectangle(x, UI.S(4), w, alto);
+                UI.FillRound(g, UI.Card, r, UI.S(10)); UI.StrokeRound(g, UI.Border, 1f, r, UI.S(10));
+                int ix = x + pad, iw = w - 2 * pad, y = r.Y + UI.S(10);
+                Linea(g, new Rectangle(ix, y, iw, UI.S(28)), "Quincena " + (i == 0 ? "15" : "30"), UI.H2, UI.Ink, "se paga el " + Store.DiaPago(i + 1, DateTime.Now).ToString("dddd dd'/'MM", UI.Es), UI.Base, UI.Muted);
+                y += UI.S(34);
+                if (datos[i].Count == 0) TextRenderer.DrawText(g, "No hay nada para pagar en esta quincena.", UI.Base, new Rectangle(ix, y, iw, UI.S(28)), UI.Muted, L);
+                foreach (bool deuda in new bool[] { true, false })
+                {
+                    List<PagoMes> l = datos[i].Where(p => p.C.EsDeuda == deuda).ToList();
+                    if (l.Count == 0) continue;
+                    Linea(g, new Rectangle(ix, y + UI.S(6), iw, UI.S(26)), deuda ? "DEUDAS" : "GASTOS FIJOS", UI.SmallBold, UI.Accent, UI.Money(l.Sum(p => p.Valor)), UI.SmallBold, UI.Accent);
+                    y += UI.S(34);
+                    foreach (PagoMes p in l)
+                    {
+                        Color c = p.Estado == 2 ? UI.Green : p.Estado == 1 ? UI.Red : UI.Ink;
+                        Linea(g, new Rectangle(ix, y, iw, UI.S(24)), (p.Estado == 2 ? "✓ " : "") + p.C.Nombre, UI.Base, c, UI.Money(p.Valor), UI.Base, c);
+                        y += UI.S(24);
+                    }
+                }
+                using (Pen p = new Pen(UI.Border)) g.DrawLine(p, ix, r.Bottom - UI.S(78), ix + iw, r.Bottom - UI.S(78));
+                Pie(g, new Rectangle(ix, r.Bottom - UI.S(70), iw, UI.S(60)), "TOTAL A PAGAR", datos[i]);
+                x += w + gap;
+            }
+            if (quincena != 0) return;
+            Rectangle t = new Rectangle(m, UI.S(4) + alto + gap, Width - 2 * m, UI.S(72));
+            UI.FillRound(g, UI.AccentSoft, t, UI.S(10)); UI.StrokeRound(g, UI.Accent, 1f, t, UI.S(10));
+            Pie(g, new Rectangle(t.X + pad, t.Y + UI.S(8), t.Width - 2 * pad, UI.S(60)), "TOTAL A PAGAR EN EL MES", datos[0].Concat(datos[1]).ToList());
+        }
+    }
 
     class SummaryPanel : Control
     {
@@ -1264,14 +1377,15 @@ namespace ControlGastos
         SummaryPanel resumen;
         Panel header, tabBar, contenido;
         Label subtitulo;
-        TabBtn[] tabs = new TabBtn[4];
-        Panel[] paginas = new Panel[4];
+        TabBtn[] tabs = new TabBtn[5];
+        Panel[] paginas = new Panel[5];
         Btn btnNuevo;
         int tabActual;
         int quincena;                   // filtro: 0 todo el mes, 1 la del 15, 2 la del 30
         Btn[] btnQ = new Btn[3];
 
         BufPanel flowDeudas, flowFijos;
+        TotalPanel totalMes;
         Label vacioDeudas, vacioFijos;
         ListView lvPagadas, lvDet, lvMovs;
         Label lblHist, lblDet, lblMovTotal;
@@ -1294,7 +1408,7 @@ namespace ControlGastos
             CrearPaginas();
 
             tabBar = new Panel(); tabBar.Dock = DockStyle.Top; tabBar.Height = UI.S(52); tabBar.BackColor = UI.Bg;
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
             {
                 int k = i;
                 tabs[i] = new TabBtn();
@@ -1480,7 +1594,7 @@ namespace ControlGastos
 
         void CrearPaginas()
         {
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
             {
                 paginas[i] = new Panel(); paginas[i].Dock = DockStyle.Fill; paginas[i].BackColor = UI.Bg; paginas[i].Visible = false;
                 contenido.Controls.Add(paginas[i]);
@@ -1494,8 +1608,12 @@ namespace ControlGastos
             vacioFijos = Vacio("No tienes gastos fijos.\nUsa \"+ Añadir gasto fijo\" para registrar uno.");
             paginas[1].Controls.Add(flowFijos); paginas[1].Controls.Add(vacioFijos);
 
-            // 2: histórico de deudas pagadas
-            Panel p = paginas[2]; p.Padding = new Padding(UI.S(16), UI.S(6), UI.S(16), UI.S(12));
+            // 2: total a pagar en el mes
+            totalMes = new TotalPanel();
+            paginas[2].AutoScroll = true; paginas[2].Controls.Add(totalMes);
+
+            // 3: histórico de deudas pagadas
+            Panel p = paginas[3]; p.Padding = new Padding(UI.S(16), UI.S(6), UI.S(16), UI.S(12));
             lvPagadas = Lista();
             Col(lvPagadas, "Deuda", 220, false); Col(lvPagadas, "Valor pagado", 130, true); Col(lvPagadas, "Abonos", 80, true);
             Col(lvPagadas, "Primer abono", 120, false); Col(lvPagadas, "Pagada el", 120, false); Col(lvPagadas, "Nota", 200, false);
@@ -1516,8 +1634,8 @@ namespace ControlGastos
             lblHist = UI.Lbl("", UI.Base, UI.Muted); lblHist.Dock = DockStyle.Top; lblHist.Height = UI.S(38);
             p.Controls.Add(lvPagadas); p.Controls.Add(abajo); p.Controls.Add(lblHist);
 
-            // 3: todos los abonos
-            Panel m = paginas[3]; m.Padding = new Padding(UI.S(16), UI.S(6), UI.S(16), UI.S(12));
+            // 4: todos los abonos
+            Panel m = paginas[4]; m.Padding = new Padding(UI.S(16), UI.S(6), UI.S(16), UI.S(12));
             lvMovs = Lista();
             Col(lvMovs, "Fecha", 110, false); Col(lvMovs, "Deuda", 200, false); Col(lvMovs, "Tipo de pago", 170, false);
             Col(lvMovs, "Valor", 130, true); Col(lvMovs, "Nota", 200, false);
@@ -1546,7 +1664,7 @@ namespace ControlGastos
         void UbicarTabs()
         {
             int x = UI.S(16);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
             {
                 int w = TextRenderer.MeasureText(tabs[i].Text, UI.Bold).Width + UI.S(26);
                 tabs[i].SetBounds(x, UI.S(8), w, tabBar.Height - UI.S(9));
@@ -1593,9 +1711,10 @@ namespace ControlGastos
 
             tabs[0].Text = "Deudas activas (" + act.Count + ")";
             tabs[1].Text = "Gastos fijos (" + fij.Count + ")";
-            tabs[2].Text = "Deudas pagadas (" + pag.Count + ")";
+            tabs[2].Text = "Total mes"; totalMes.Mostrar(quincena);
+            tabs[3].Text = "Deudas pagadas (" + pag.Count + ")";
             Dictionary<int, Concepto> porId = Store.D.Conceptos.ToDictionary(c => c.Id);
-            tabs[3].Text = "Abonos (" + Store.D.Abonos.Count(a => EnFiltro(a, porId.ContainsKey(a.ConceptoId) ? porId[a.ConceptoId] : null)) + ")";
+            tabs[4].Text = "Abonos (" + Store.D.Abonos.Count(a => EnFiltro(a, porId.ContainsKey(a.ConceptoId) ? porId[a.ConceptoId] : null)) + ")";
             UbicarTabs();
 
             // histórico
@@ -1718,7 +1837,7 @@ namespace ControlGastos
         public void SelTab(int i)
         {
             tabActual = i;
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k < 5; k++)
             {
                 tabs[k].Sel = k == i; tabs[k].Invalidate();
                 paginas[k].Visible = k == i;
@@ -1727,8 +1846,8 @@ namespace ControlGastos
             btnNuevo.Invalidate();
             if (i == 0) AjustarCards(flowDeudas);
             if (i == 1) AjustarCards(flowFijos);
-            if (i == 2) { AjustarUltima(lvPagadas); AjustarUltima(lvDet); }
-            if (i == 3) AjustarUltima(lvMovs);
+            if (i == 3) { AjustarUltima(lvPagadas); AjustarUltima(lvDet); }
+            if (i == 4) AjustarUltima(lvMovs);
         }
 
         // ---- acciones
@@ -1771,7 +1890,7 @@ namespace ControlGastos
         {
             if (Store.AbonosDe(c).Any(a => !EnFiltro(a, c))) Filtrar(0);   // que no falte ninguno
             SeleccionarFiltro(c.Id);
-            SelTab(3);
+            SelTab(4);
         }
 
         public void Editar(Concepto c)
