@@ -91,7 +91,7 @@ class AppTest {
         val antes = gh.datos()
         Sync.api = gh.url
         ctx.startActivity(ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        ver("No tienes deudas activas"); foto("1-en-blanco")
+        ver("Versión " + BuildConfig.VERSION_NAME); ver("No tienes deudas activas"); foto("1-en-blanco")
 
         tocar("Sincronizar"); escribir("Token", "token-malo"); dev.pressBack()
         if (dev.findObject(By.text("Conectar")) == null) tocar("Sincronizar")

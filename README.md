@@ -24,6 +24,9 @@ Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Docume
 
 ## Versiones
 
+### V7
+- La app de Android muestra su número de versión en el encabezado.
+
 ### V6
 - Si el día 15 o 30 cae en fin de semana o festivo de Colombia, el rojo y el verde usan el día hábil anterior.
 - Cada quincena muestra qué día se paga.

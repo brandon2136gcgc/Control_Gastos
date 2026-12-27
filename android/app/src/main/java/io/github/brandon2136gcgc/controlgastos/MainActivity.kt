@@ -158,7 +158,7 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(12), dp(12), dp(12))
         }
         subtitulo = texto("", 12f, Color.rgb(170, 184, 208))
-        cab.addView(columna(texto("Control de gastos", 20f, Color.WHITE, true), subtitulo), lp(peso = 1f))
+        cab.addView(columna(texto("Control de gastos", 20f, Color.WHITE, true), subtitulo, texto("Versión " + BuildConfig.VERSION_NAME, 11f, Color.rgb(170, 184, 208))), lp(peso = 1f))
         fun oscuro(t: String, clic: () -> Unit) = texto(t, 13f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER; minHeight = dp(40)
             setPadding(dp(11), dp(6), dp(11), dp(6))

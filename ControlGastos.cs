@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("6.0")]
+[assembly: AssemblyFileVersion("7.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
