@@ -27,6 +27,9 @@ New-Item -ItemType Directory -Force $build, "$PSScriptRoot\versiones" | Out-Null
 & "$PSScriptRoot\Compilar.ps1" -Salida $build
 Copy-Item "$build\ControlGastos.exe" "$PSScriptRoot\versiones\ControlGastos-$v.exe" -Force
 Copy-Item "$build\Instalador-ControlGastos-$v.exe" "$PSScriptRoot\versiones" -Force
+# En la carpeta del proyecto queda a mano solo el instalador de la última versión (no se sube; el de versiones\ sí)
+Get-ChildItem $PSScriptRoot -Filter "Instalador-ControlGastos-V*.exe" | Remove-Item -Force
+Copy-Item "$build\Instalador-ControlGastos-$v.exe" $PSScriptRoot -Force
 $gradle = "$PSScriptRoot\android\app\build.gradle"
 $g = [IO.File]::ReadAllText($gradle) -replace 'versionCode \d+', "versionCode $($v.Substring(1))" -replace "versionName '\d+'", "versionName '$($v.Substring(1))'"
 [IO.File]::WriteAllText($gradle, $g, (New-Object Text.UTF8Encoding($false)))
