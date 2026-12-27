@@ -19,7 +19,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Control de gastos")]
 [assembly: AssemblyProduct("Control de gastos")]
-[assembly: AssemblyFileVersion("3.0")]
+[assembly: AssemblyFileVersion("4.0")]
 [assembly: AssemblyVersion("1.0.0.0")]
 
 namespace ControlGastos
@@ -246,6 +246,26 @@ namespace ControlGastos
             if (v < hoy.Date) v = hoy.Date;
             if (v.Year != hoy.Year || v.Month != hoy.Month) return;
             if (v.Day <= 15) q15 = Saldo(c); else q30 = Saldo(c);
+        }
+
+        // A qué quincena pertenece: 1 = la del 15, 2 = la del 30, 3 = a las dos, 0 = sin cuota definida.
+        // Un pago único va en la de su fecha; si ya venció, en la actual hasta que se pague.
+        public static int Quincenas(Concepto c, DateTime hoy)
+        {
+            if (!EsUnico(c)) return (c.Q15 > 0 ? 1 : 0) | (c.Q30 > 0 ? 2 : 0);
+            DateTime v = FechaVence(c);
+            if (v < hoy.Date && !Pagada(c)) v = hoy.Date;
+            return v.Day <= 15 ? 1 : 2;
+        }
+
+        // Un abono va en la quincena de su cuota; si no la dice, en la de su deuda; si esa no tiene una sola, en la de su fecha.
+        public static int QuincenaAbono(Abono a, Concepto c, DateTime hoy)
+        {
+            if (a.Tipo == "Cuota quincena 15") return 1;
+            if (a.Tipo == "Cuota quincena 30") return 2;
+            int q = c == null ? 0 : Quincenas(c, hoy);
+            if (q == 1 || q == 2 || a.Fecha == null || a.Fecha.Length != 10) return q;
+            return int.Parse(a.Fecha.Substring(8)) <= 15 ? 1 : 2;
         }
 
         public static string TextoVence(DateTime v)
@@ -617,6 +637,26 @@ namespace ControlGastos
 
     class SummaryPanel : Control
     {
+        public int Sel;                 // quincena filtrada: 0 todas, 1 la del 15, 2 la del 30
+        public Action<int> Elegir;
+
+        // Las dos quincenas y el total del mes se pueden tocar para filtrar las listas.
+        int Tarjeta(int x)
+        {
+            int pad = UI.S(16), gap = UI.S(12), w = (Width - 2 * pad - 3 * gap) / 4;
+            for (int i = 0; i < 3; i++)
+                if (x >= pad + i * (w + gap) && x < pad + i * (w + gap) + w) return i;
+            return -1;
+        }
+        protected override void OnMouseMove(MouseEventArgs e) { Cursor = Tarjeta(e.X) >= 0 ? Cursors.Hand : Cursors.Default; base.OnMouseMove(e); }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            int i = Tarjeta(e.X);
+            if (i < 0 || Elegir == null) return;
+            Elegir(i == 2 || Sel == i + 1 ? 0 : i + 1);
+        }
+
         public SummaryPanel()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -644,8 +684,9 @@ namespace ControlGastos
             {
                 Rectangle r = new Rectangle(pad + i * (w + gap), top, w, h);
                 bool actual = (i == 0 && primera) || (i == 1 && !primera);
-                UI.FillRound(g, UI.Card, r, UI.S(10));
-                UI.StrokeRound(g, actual ? UI.Accent : UI.Border, actual ? 2f : 1f, r, UI.S(10));
+                bool marcada = Sel == 0 ? actual : i == Sel - 1;
+                UI.FillRound(g, Sel != 0 && marcada ? Color.FromArgb(234, 241, 255) : UI.Card, r, UI.S(10));
+                UI.StrokeRound(g, marcada ? UI.Accent : UI.Border, marcada ? 2f : 1f, r, UI.S(10));
                 string titulo, valor, linea; Color cl = UI.Muted;
                 if (i == 0 || i == 1)
                 {
@@ -690,6 +731,7 @@ namespace ControlGastos
     class DebtCard : Control
     {
         public Concepto C;
+        public int Quincena;            // sección en la que está
         Btn bAbonar, bVer, bEditar;
 
         public DebtCard(Concepto c, MainForm owner)
@@ -702,7 +744,7 @@ namespace ControlGastos
             if (c.EsDeuda)
             {
                 bAbonar = new Btn("Abonar", BK.Primary, 100);
-                bAbonar.Click += delegate { owner.Abonar(C); };
+                bAbonar.Click += delegate { owner.Abonar(C, Quincena); };
                 bVer = new Btn("Ver abonos", BK.Secondary, 100);
                 bVer.Click += delegate { owner.VerAbonos(C); };
                 Controls.Add(bAbonar); Controls.Add(bVer);
@@ -848,6 +890,13 @@ namespace ControlGastos
             if (Store.EsUnico(c)) def = cTotal;
             Marcar(def ?? opOtro);
             if (def == null) ActiveControl = otro; else ActiveControl = guardar;
+        }
+
+        // Si se abona desde la sección de una quincena, queda marcada la cuota de esa quincena.
+        public void Preferir(int quincena)
+        {
+            string t = quincena == 1 ? "Cuota quincena 15" : quincena == 2 ? "Cuota quincena 30" : null;
+            foreach (OptionCard o in ops) if (o.Tipo == t) { Marcar(o); ActiveControl = guardar; return; }
         }
 
         string SubCuota(long cuota)
@@ -1119,6 +1168,8 @@ namespace ControlGastos
         Panel[] paginas = new Panel[4];
         Btn btnNuevo;
         int tabActual;
+        int quincena;                   // filtro: 0 todo el mes, 1 la del 15, 2 la del 30
+        Btn[] btnQ = new Btn[3];
 
         BufPanel flowDeudas, flowFijos;
         Label vacioDeudas, vacioFijos;
@@ -1160,6 +1211,18 @@ namespace ControlGastos
             tabBar.Resize += delegate { UbicarTabs(); };
 
             resumen = new SummaryPanel(); resumen.Dock = DockStyle.Top;
+            resumen.Elegir = Filtrar;
+
+            Panel barraQ = new Panel(); barraQ.Dock = DockStyle.Top; barraQ.Height = UI.S(48); barraQ.BackColor = UI.Bg;
+            string[] nombresQ = { "Todo el mes", "Quincena 15", "Quincena 30" };
+            for (int i = 0; i < 3; i++)
+            {
+                int k = i;
+                btnQ[i] = new Btn(nombresQ[i], i == 0 ? BK.Primary : BK.Secondary, 120);
+                btnQ[i].Location = new Point(UI.S(16) + i * UI.S(128), UI.S(12));
+                btnQ[i].Click += delegate { Filtrar(k); };
+                barraQ.Controls.Add(btnQ[i]);
+            }
 
             header = new Panel(); header.Dock = DockStyle.Top; header.Height = UI.S(68); header.BackColor = UI.Header;
             Label titulo = UI.Lbl("Control de gastos", UI.H1, Color.White); titulo.SetBounds(UI.S(14), UI.S(8), UI.S(420), UI.S(32)); header.Controls.Add(titulo);
@@ -1184,7 +1247,7 @@ namespace ControlGastos
             };
             header.Controls.Add(btnActualizar); btnActualizar.BringToFront();
 
-            Controls.Add(contenido); Controls.Add(tabBar); Controls.Add(resumen); Controls.Add(header);
+            Controls.Add(contenido); Controls.Add(barraQ); Controls.Add(tabBar); Controls.Add(resumen); Controls.Add(header);
 
             DateTime hoy = DateTime.Now;
             string mes = hoy.ToString("MMMM 'de' yyyy", UI.Es);
@@ -1394,18 +1457,34 @@ namespace ControlGastos
 
         // ---- datos -> pantalla
 
+        public void Filtrar(int q)
+        {
+            quincena = q; resumen.Sel = q;
+            for (int i = 0; i < 3; i++) { btnQ[i].Kind = i == q ? BK.Primary : BK.Secondary; btnQ[i].Invalidate(); }
+            Recargar();
+        }
+
+        bool EnFiltro(Concepto c) { return quincena == 0 || (Store.Quincenas(c, DateTime.Now) & quincena) != 0; }
+
+        bool EnFiltro(Abono a, Concepto c) { return quincena == 0 || (Store.QuincenaAbono(a, c, DateTime.Now) & quincena) != 0; }
+
+        string DeQuincena { get { return quincena == 0 ? "" : " en la quincena " + (quincena == 1 ? "15" : "30"); } }
+
         public void Recargar()
         {
             cargando = true;
-            List<Concepto> act = Store.DeudasActivas().ToList(), fij = Store.Fijos().ToList(), pag = Store.DeudasPagadas().ToList();
+            List<Concepto> act = Store.DeudasActivas().Where(EnFiltro).ToList(), fij = Store.Fijos().Where(EnFiltro).ToList(), pag = Store.DeudasPagadas().Where(EnFiltro).ToList();
 
+            vacioDeudas.Text = "No tienes deudas activas" + DeQuincena + ".\nUsa \"+ Añadir nueva deuda\" para registrar una.";
+            vacioFijos.Text = "No tienes gastos fijos" + DeQuincena + ".\nUsa \"+ Añadir gasto fijo\" para registrar uno.";
             LlenarFlujo(flowDeudas, act, vacioDeudas);
             LlenarFlujo(flowFijos, fij, vacioFijos);
 
             tabs[0].Text = "Deudas activas (" + act.Count + ")";
             tabs[1].Text = "Gastos fijos (" + fij.Count + ")";
             tabs[2].Text = "Deudas pagadas (" + pag.Count + ")";
-            tabs[3].Text = "Abonos (" + Store.D.Abonos.Count + ")";
+            Dictionary<int, Concepto> porId = Store.D.Conceptos.ToDictionary(c => c.Id);
+            tabs[3].Text = "Abonos (" + Store.D.Abonos.Count(a => EnFiltro(a, porId.ContainsKey(a.ConceptoId) ? porId[a.ConceptoId] : null)) + ")";
             UbicarTabs();
 
             // histórico
@@ -1423,7 +1502,7 @@ namespace ControlGastos
             }
             lvPagadas.EndUpdate();
             if (lvPagadas.SelectedItems.Count == 0 && lvPagadas.Items.Count > 0) lvPagadas.Items[0].Selected = true;
-            lblHist.Text = pag.Count == 0 ? "Aquí aparecerán las deudas cuando termines de pagarlas."
+            lblHist.Text = pag.Count == 0 ? (quincena == 0 ? "Aquí aparecerán las deudas cuando termines de pagarlas." : "No hay deudas pagadas" + DeQuincena + ".")
                 : (pag.Count == 1 ? "1 deuda pagada" : pag.Count + " deudas pagadas") + "   ·   total pagado: " + UI.Money(totalPag);
             LlenarDetalle();
 
@@ -1457,17 +1536,39 @@ namespace ControlGastos
             f.Controls.Clear();
             foreach (Control v in viejos) v.Dispose();
             int w = Math.Max(UI.S(200), f.ClientSize.Width - f.Padding.Horizontal);
-            foreach (Concepto c in lista)
+            // una sección por quincena; lo que tiene cuota en las dos sale en las dos
+            foreach (int q in new int[] { 1, 2, 0 })
             {
-                DebtCard card = new DebtCard(c, this);
-                card.Width = w;
-                f.Controls.Add(card);
+                if (quincena != 0 && q != quincena) continue;
+                List<Concepto> grupo = lista.Where(c => { int m = Store.Quincenas(c, DateTime.Now); return q == 0 ? m == 0 : (m & q) != 0; }).ToList();
+                if (grupo.Count == 0) continue;
+                Label t = UI.Lbl(TituloSeccion(q, grupo), UI.Bold, q == 0 ? UI.Muted : UI.Accent);
+                t.Width = w; t.Height = UI.S(26); t.Margin = new Padding(0, 0, 0, UI.S(4));
+                f.Controls.Add(t);
+                foreach (Concepto c in grupo)
+                {
+                    DebtCard card = new DebtCard(c, this);
+                    card.Quincena = q; card.Width = w;
+                    f.Controls.Add(card);
+                }
             }
             f.ResumeLayout();
             f.Visible = lista.Count > 0;
             vacio.Visible = lista.Count == 0;
             f.AutoScrollPosition = new Point(0, -scroll.Y);
             AjustarCards(f);
+        }
+
+        static string TituloSeccion(int q, List<Concepto> grupo)
+        {
+            if (q == 0) return "SIN QUINCENA   ·   ponle una cuota con Editar para ubicarla en la 15 o la 30";
+            long total = 0;
+            foreach (Concepto c in grupo)
+            {
+                long a, b; Store.PagoDelMes(c, DateTime.Now, out a, out b);
+                total += q == 1 ? a : b;
+            }
+            return "QUINCENA " + (q == 1 ? "15" : "30") + "   ·   " + UI.Money(total) + " este mes";
         }
 
         void LlenarDetalle()
@@ -1485,20 +1586,21 @@ namespace ControlGastos
         void LlenarMovs()
         {
             int id = filtro.SelectedItem != null ? ((Opcion)filtro.SelectedItem).Id : 0;
-            Dictionary<int, string> nombres = new Dictionary<int, string>();
-            foreach (Concepto c in Store.D.Conceptos) nombres[c.Id] = c.Nombre;
+            Dictionary<int, Concepto> porId = Store.D.Conceptos.ToDictionary(c => c.Id);
             lvMovs.BeginUpdate(); lvMovs.Items.Clear();
             long total = 0; int n = 0;
             foreach (Abono a in Store.D.Abonos.Where(x => id == 0 || x.ConceptoId == id).OrderByDescending(x => x.Fecha ?? "").ThenByDescending(x => x.Alta))
             {
-                string nom; if (!nombres.TryGetValue(a.ConceptoId, out nom)) nom = "(eliminada)";
+                Concepto con; porId.TryGetValue(a.ConceptoId, out con);
+                if (!EnFiltro(a, con)) continue;
+                string nom = con == null ? "(eliminada)" : con.Nombre;
                 ListViewItem it = new ListViewItem(new string[] { UI.Fecha(a.Fecha), nom, a.Tipo ?? "", UI.Money(a.Valor), a.Nota ?? "" });
                 it.Tag = a;
                 lvMovs.Items.Add(it);
                 total += a.Valor; n++;
             }
             lvMovs.EndUpdate();
-            lblMovTotal.Text = n == 0 ? "Sin abonos registrados" : (n == 1 ? "1 abono" : n + " abonos") + "   ·   total: " + UI.Money(total);
+            lblMovTotal.Text = n == 0 ? "Sin abonos registrados" + DeQuincena : (n == 1 ? "1 abono" : n + " abonos") + "   ·   total: " + UI.Money(total);
             btnBorrarAbono.Enabled = false;
         }
 
@@ -1520,10 +1622,11 @@ namespace ControlGastos
 
         // ---- acciones
 
-        public void Abonar(Concepto c)
+        public void Abonar(Concepto c, int quincena)
         {
             using (AbonoForm f = new AbonoForm(c))
             {
+                f.Preferir(quincena);
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 Abono a = f.Resultado;
                 a.Id = Store.NuevoId(); a.Alta = a.Mod = Store.Ahora();
@@ -1538,6 +1641,7 @@ namespace ControlGastos
 
         public void VerAbonos(Concepto c)
         {
+            if (Store.AbonosDe(c).Any(a => !EnFiltro(a, c))) Filtrar(0);   // que no falte ninguno
             SeleccionarFiltro(c.Id);
             SelTab(3);
         }
@@ -1563,7 +1667,7 @@ namespace ControlGastos
                 f.C.Id = Store.NuevoId(); f.C.Alta = f.C.Mod = Store.Ahora();
                 Store.D.Conceptos.Add(f.C);
                 if (!Store.Guardar()) { Store.D.Conceptos.Remove(f.C); return; }
-                Recargar();
+                if (EnFiltro(f.C)) Recargar(); else Filtrar(0);   // que se vea lo recién añadido
                 SelTab(f.C.EsDeuda ? 0 : 1);
             }
         }
@@ -1761,7 +1865,7 @@ namespace ControlGastos
 
             Args = args;
             bool reinicio = false, origen = false;
-            string captura = null, dlg = null; int tab = 0;
+            string captura = null, dlg = null; int tab = 0, q = 0;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i].ToLowerInvariant();
@@ -1771,6 +1875,7 @@ namespace ControlGastos
                 else if (a == "/api" && i + 1 < args.Length) Sync.Api = args[++i];
                 else if (a == "/captura" && i + 1 < args.Length) captura = args[++i];
                 else if (a == "/tab" && i + 1 < args.Length) tab = int.Parse(args[++i]);
+                else if (a == "/quincena" && i + 1 < args.Length) q = int.Parse(args[++i]) == 15 ? 1 : 2;
                 else if (a == "/dlg" && i + 1 < args.Length) dlg = args[++i];
                 else if (a == "/origen" && i + 1 < args.Length) { Updater.Origen = args[++i]; origen = true; }
                 else if (a == "/reinicio") reinicio = true;
@@ -1794,6 +1899,7 @@ namespace ControlGastos
             Instalada.AnotarVersion();
             if (!Store.Prueba || Sync.Api.StartsWith("http://127.0.0.1")) Sync.CargarToken();
             MainForm f = new MainForm();
+            if (q != 0) f.Filtrar(q);
             if (captura != null) { f.Capturar(captura, tab, dlg); return; }
             Application.Run(f);
             Sync.Terminar();

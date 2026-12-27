@@ -24,6 +24,9 @@ Sin sincronizar, los datos se quedan solo en cada equipo (en Windows, en `Docume
 
 ## Versiones
 
+### V4
+- Deudas y gastos separados por quincena, y filtro para ver solo la del 15 o la del 30.
+
 ### V3
 - App para Android, con las mismas funciones que la de Windows.
 - Sincronización entre equipos con un token de GitHub.
